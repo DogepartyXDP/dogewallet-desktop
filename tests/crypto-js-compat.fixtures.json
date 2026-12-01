@@ -1,0 +1,27 @@
+{
+  "generatedWith": [
+    "crypto-js 3.1.9-1",
+    "crypto-js 4.2.0"
+  ],
+  "passphrase": "DogeWallet compatibility passphrase",
+  "cases": [
+    {
+      "name": "ascii",
+      "plaintext": "correct horse battery staple",
+      "saltHex": "0011223344556677",
+      "oldCiphertext": "U2FsdGVkX19OqaC3tdCx0CkSwSuLnMLonO3dUyZ2IssQUAEji6PUtWrguP8jcVqC",
+      "currentCiphertext": "U2FsdGVkX18AESIzRFVmd91DbS9vF+3V5CkaMj1fXr5xWg2mTNI6VHT2aQqf4WRx",
+      "oldDecryptsCurrent": "correct horse battery staple",
+      "currentDecryptsOld": "correct horse battery staple"
+    },
+    {
+      "name": "utf8",
+      "plaintext": "Much wow: 柴犬 🐕 café",
+      "saltHex": "8899aabbccddeeff",
+      "oldCiphertext": "U2FsdGVkX1/OitMGPmLUy/QFWWSLBln4klIftGwSrCcGo79CJ1a7gxSxSHfvZmAP",
+      "currentCiphertext": "U2FsdGVkX1+Imaq7zN3u/0Yt9Lfz1hEg6Y1kipjIFg7lqKzAeD8NvRlPT6LIqlFz",
+      "oldDecryptsCurrent": "Much wow: 柴犬 🐕 café",
+      "currentDecryptsOld": "Much wow: 柴犬 🐕 café"
+    }
+  ]
+}

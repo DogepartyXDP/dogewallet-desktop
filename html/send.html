@@ -3,7 +3,6 @@
     <input class="hidden" name="type" value="single" id="send-type">
     <ul class="nav nav-tabs">
         <li id="send-button-simple" class="active"><a href="#send-simple" data-toggle="tab" ><i class="fa fa-user"></i> Simple Send</a></li>
-        <li id="send-button-multiple"><a href="#send-multi" data-toggle="tab"><i class="fa fa-users"></i> Multi Send</a></li>
     </ul>
     <div class="tab-content clearfix">
 
@@ -54,6 +53,10 @@ function generateTransaction(callback=null, broadcast=false){
         fee_sat = getSatoshis(vals['fee-amount']),
         is_data = (vals['memo-type']=='data') ? true : false,
         command = (broadcast) ? 'cpSend' : 'createSend';
+    if(vals.type!='single'){
+        dialogMessage('Multi Send is disabled', 'Multi Send is disabled because its two-step transaction can leave a partially broadcast send.', true);
+        return;
+    }
     // Single Sends
     if(vals.type=='single'){
         // Placeholder to easily reference destinations in updateTransactionSize()

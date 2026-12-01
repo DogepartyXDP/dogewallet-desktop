@@ -1,3 +1,14 @@
+Version 0.10.0 - November 30th, 2026
+- Updated the runtime to NW.js v0.121.0.
+- Patched jQuery, Bootstrap, CryptoJS, Highcharts, jQuery UI, Async, Moment, and tiny-secp256k1.
+- Fixed the address copy button, dispenser cost rounding and Multi Send failures (#23, #6, #18).
+- Added a check that the wallet seed derives an address before it can send or sign (#22).
+- Fixed the Exchange table paging and the transaction detail fallback.
+- Added a notice introducing PartyWallet.
+- macOS build is a notarized universal app for Apple Silicon and Intel.
+- Windows builds are unsigned with published SHA-256 checksums and also install on Windows on ARM.
+- Dropped the linux32 build because NW.js no longer ships it.
+
 Version 0.9.34 - August 30th, 2024
 - Fix issue with divisiblity on `Reset Supply` form
 - Updates to support datatables 2.1.5

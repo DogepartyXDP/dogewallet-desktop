@@ -1,0 +1,23 @@
+{
+  "bundleIdentifier": "io.dogewallet.desktop",
+  "macIcon": "images/DogeWallet.icns",
+  "urlSchemes": [
+    {
+      "name": "Dogecoin",
+      "scheme": "dogecoin"
+    },
+    {
+      "name": "Dogeparty",
+      "scheme": "dogeparty"
+    },
+    {
+      "name": "DogeWallet",
+      "scheme": "dogewallet"
+    }
+  ],
+  "linux": {
+    "icon": "misc/DogeWallet.png",
+    "installer": "misc/install.sh",
+    "desktop": "misc/DogeWallet.desktop"
+  }
+}

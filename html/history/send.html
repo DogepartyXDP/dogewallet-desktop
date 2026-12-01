@@ -79,26 +79,26 @@
                     $('#tx-index').text('-');
                 }
             }).fail(function(){
-                // Failover #1 - Request transaction info from chain.so
+                // Failover #1 - Request transaction info from SoChain v3
                 var net = (DW.WALLET_NETWORK==2) ? 'DOGETEST' : 'DOGE',
-                    url = 'https://chain.so/api/v2/tx/' + net + '/' + tx;
+                    url = 'https://sochain.com/api/v3/transaction/' + net + '/' + tx;
                 $.getJSON(url, function(o){
-                    if(o.data && o.data.txid){
+                    if(o.status=='success' && o.data && o.data.hash){
                         $('#source').html(o.data.inputs[0].address);
                         $('#destination').html(DW.WALLET_ADDRESS);
                         $('#asset').html('<img src="images/icons/DOGE.png" class="asset-icon-sm pull-left">DOGE');
-                        $('#tx-hash').html(o.data.txid);
-                        var qty = o.data.sent_value;
+                        $('#tx-hash').html(o.data.hash);
+                        var qty = o.data.outputs_value;
                         o.data.outputs.forEach(function(out){
                             if(out.address == DW.WALLET_ADDRESS)
                                 qty = out.value;
                         });
                         $('#quantity').text(numeral(qty).format('0,0.00000000'));
-                        $('#status').text((o.data.block_no) ? 'Valid' : 'Pending');
+                        $('#status').text((o.data.confirmations) ? 'Valid' : 'Pending');
                         $('#timestamp').html('<span data-livestamp='  + o.data.time + ' class="nowrap"></span>');
-                        $('#block').html(numeral(o.data.block_no).format('0,0'));
+                        $('#block').html(numeral(o.data.block_height).format('0,0'));
                         $('#tx-index').text('-');
-                        $('#history-info-more').attr('href','https://chain.so/tx/' + net + '/' + tx);
+                        $('#history-info-more').attr('href','https://sochain.com/tx/' + net + '/' + tx);
                     }
                 });
             });

@@ -264,7 +264,7 @@ function checkWalletUpgrade(version, message){
 }
 
 // Handle loading content into the main panel
-function loadPage(page){
+function loadPage(page, callback){
     var html = page + '.html';
     // Handle mapping pages to correct content
     if(page=='betting'){
@@ -275,7 +275,7 @@ function loadPage(page){
     if(page=='exchange')    html = 'exchange/markets.html';
     if(page=='market')      html = 'exchange/market.html';
     // Load the page content and switch the tab to active
-    $('#main-content-panel').load('html/' + html);
+    $('#main-content-panel').load('html/' + html, callback);
     $('.header .navbar-nav li > a').removeClass('active');
     $('#' + page).addClass('active');
 }
@@ -562,6 +562,42 @@ function getWalletAddress( index ){
     }
 }
 
+// Check whether an indexed address matches addresses derived from the active seed.
+function isIndexedAddressMatch(info, normalAddress, bech32Address){
+    if(!info || [1,7].indexOf(parseInt(info.type))==-1)
+        return true;
+    var derivedAddress = (parseInt(info.type)==7) ? bech32Address : normalAddress;
+    return info.address===derivedAddress;
+}
+
+// Verify that the unlocked seed controls an indexed wallet address.
+function canAccessWalletAddress(address){
+    var info = getWalletAddressInfo(address);
+    if(!info)
+        return false;
+    if([1,7].indexOf(parseInt(info.type))==-1)
+        return true;
+    var wallet = getWallet();
+    if(!wallet || info.index==='' || typeof info.index==='undefined')
+        return false;
+    try {
+        var net      = (info.network==2) ? 'testnet' : 'mainnet',
+            bcName   = (net=='testnet') ? 'dogetestnet' : 'dogemainnet',
+            bjName   = (net=='testnet') ? 'dogetestnet' : 'dogemainnet',
+            bcNet    = bc.Networks[bcName],
+            bjNet    = bj.networks[bjName],
+            key      = bc.HDPrivateKey.fromSeed(wallet, bcNet),
+            derived  = key.derive("m/0'/0/" + info.index),
+            normal   = bc.Address(derived.publicKey, bcNet).toString(),
+            bech32   = null;
+        if(parseInt(info.type)==7)
+            bech32 = bitcoinjs.payments.p2wpkh({ pubkey: derived.publicKey.toBuffer(), network: bjNet }).address;
+        return isIndexedAddressMatch(info, normal, bech32);
+    } catch(e){
+        return false;
+    }
+}
+
 // Set wallet address
 function setWalletAddress( address, load=0 ){
     // console.log('setWalletAddress address, load=',address,load);
@@ -786,7 +822,8 @@ function updateWalletOptions(){
     $('.footer-current-block').text('Block ' + numeral(block).format('0,0'));
     $('.footer-last-updated').html('Last updated <span data-livestamp='  + last.substr(0,last.length-3) + ' class="nowrap"></span>');
     $('.footer-current-price').text('$' + numeral(getAssetPrice('XDP')).format('0,0.00') + ' USD');
-    var info = getWalletAddressInfo(DW.WALLET_ADDRESS);
+    var info = getWalletAddressInfo(DW.WALLET_ADDRESS),
+        canAccess = canAccessWalletAddress(DW.WALLET_ADDRESS);
     if(info.type==3){
         $('#action-view-privkey').hide();
         $('#action-send').hide();
@@ -813,6 +850,13 @@ function updateWalletOptions(){
         $('#action-asset-supply').show();
         $('#action-asset-transfer').show();
         $('#action-asset-lock').show();
+    }
+    // Indexed legacy records must match the active seed before sensitive actions are enabled.
+    if(!canAccess){
+        $('#action-view-privkey').hide();
+        $('#action-send').hide();
+        $('#action-sign-message').hide();
+        $('#action-sign-transaction').hide();
     }
 }
 
@@ -3514,6 +3558,39 @@ function dialogMessage( title, message, error, closable, callback ){
     });
 }
 
+// Show the PartyWallet recommendation once per installed version
+function dialogPartyWallet(){
+    var version = (typeof nw !== 'undefined' && nw.App && nw.App.manifest) ? nw.App.manifest.version : '';
+    if(ls.getItem('partyWalletNoticeVersion') == version)
+        return;
+    BootstrapDialog.show({
+        type: 'type-default',
+        id: 'dialog-partywallet',
+        title: 'We recommend PartyWallet',
+        message: 'For the best experience going forward, we recommend PartyWallet. It supports Counterparty and Dogeparty in the same wallet, and you can import your DogeWallet passphrase or private keys in a few steps.',
+        closable: true,
+        closeByBackdrop: false,
+        onhidden: function(){
+            ls.setItem('partyWalletNoticeVersion', version);
+        },
+        buttons:[{
+            label: 'Get PartyWallet',
+            icon: 'fa fa-lg fa-fw fa-external-link',
+            cssClass: 'btn-primary',
+            action: function(){
+                var nw = require('nw.gui');
+                nw.Shell.openExternal('https://partywallet.io');
+            }
+        },{
+            label: 'Not now',
+            cssClass: 'btn-default',
+            action: function(msg){
+                msg.close();
+            }
+        }]
+    });
+}
+
 // Generic dialog box to handle simple messages
 function dialogConfirm( title, message, error, closable, callback, failCb ){
     var title = (error) ? '<i class="fa fa-lg fa-fw fa-exclamation-circle"></i> Error' : title; 
@@ -3581,7 +3658,7 @@ function dialogViewAddress(address){
             var msg = $('<div class="text-center"></div>');
             addr = (address) ? address : getWalletAddress();
             msg.qrcode({ text: addr });
-            msg.append('<div style="margin-top:10px" class="doge-wallet-blackbox">' + addr + '</div>');
+            msg.append('<div id="viewAddress" style="margin-top:10px" class="doge-wallet-blackbox">' + addr + '</div>');
             return msg;
         },
         buttons:[{
@@ -3590,7 +3667,7 @@ function dialogViewAddress(address){
             cssClass: 'btn-info', 
             action: function(dialog){
                 // Handle copying the address to the system clipboard
-                var address = $('#viewAddress').html();
+                var address = $('#viewAddress').text();
                 if(typeof nw != 'undefined'){
                     var clipboard = nw.Clipboard.get();
                     clipboard.set(address, 'text');
@@ -3634,6 +3711,8 @@ function dialogViewPrivateKey(address){
         dialogMessage('Wallet Locked!', 'You will need to unlock your wallet before you can view the private key', true);
         return;
     }
+    if(dialogCheckAddressAccess('view its private key', address))
+        return;
     BootstrapDialog.show({
         type: 'type-default',
         cssClass: 'dialog-view-privkey',
@@ -3936,10 +4015,22 @@ function dialogCheckLocked(action, callback){
     }
 }
 
+// Stop sensitive actions when a legacy indexed address does not match the active seed.
+function dialogCheckAddressAccess(action, address){
+    var address = address || DW.WALLET_ADDRESS;
+    if(!canAccessWalletAddress(address)){
+        dialogMessage('Address Unavailable', 'The active wallet seed does not derive ' + address + '. You cannot ' + action + ' with this address. Remove the stale address from the Addresses screen or reopen the wallet that controls it.', true);
+        return true;
+    }
+    return false;
+}
+
 // 'Send Funds' dialog box
 function dialogSend(){
     // Make sure wallet is unlocked
     if(dialogCheckLocked('send funds'))
+        return;
+    if(dialogCheckAddressAccess('send funds', DW.WALLET_ADDRESS))
         return;
     BootstrapDialog.show({
         type: 'type-default',
@@ -4082,6 +4173,8 @@ function dialogSignMessage(){
     // Make sure wallet is unlocked
     if(dialogCheckLocked('sign a message'))
         return;
+    if(dialogCheckAddressAccess('sign a message', DW.WALLET_ADDRESS))
+        return;
     BootstrapDialog.show({
         type: 'type-default',
         id: 'dialog-sign-message',
@@ -4095,6 +4188,8 @@ function dialogSignMessage(){
 function dialogSignTransaction(){
     // Make sure wallet is unlocked
     if(dialogCheckLocked('sign a transaction'))
+        return;
+    if(dialogCheckAddressAccess('sign a transaction', DW.WALLET_ADDRESS))
         return;
     BootstrapDialog.show({
         type: 'type-default',
@@ -4867,6 +4962,31 @@ function autoCollapseTabs(rerun=false){
         autoCollapseTabs(true);
 }
 
+// Calculate a safe DataTables page length from the available height.
+function getFittedRowCount(height, offset, row){
+    var rows = parseInt((height - offset) / row);
+    if(!isFinite(rows))
+        return null;
+    return Math.max(rows, 5);
+}
+
+// Calculate how many rows fit in whichever markets view is currently present.
+function getMarketsRowCount(){
+    var el, offset, row;
+    if($('#markets-small').length){
+        el = $('#market-sidemenu-container');
+        offset = 380;
+        row = 25;
+    } else if($('#markets').length){
+        el = $('#markets');
+        offset = 110;
+        row = 31;
+    } else {
+        return null;
+    }
+    return getFittedRowCount(el.height(), offset, row);
+}
+
 // Handle updating the base market pairs
 function updateBaseMarkets(force){
     var last   = DW.EXCHANGE_MARKETS['last_updated'] || 0,
@@ -4917,8 +5037,11 @@ function updateMarkets(market, page, full, callback){
 // Handle initializing/updating the markets tables
 function updateMarketsView(market){
     var small = ($('#markets-small').length) ? true : false,
-        table = $('#' + market + ' table.datatable').DataTable(DW.MARKETS_DATATABLE_CONFIG),
+        el    = $('#' + market + ' table.datatable'),
         rows  = getMarketsRowCount();
+    if(!el.length || rows===null)
+        return;
+    var table = el.DataTable(DW.MARKETS_DATATABLE_CONFIG);
     // Define some random records/data for testing
     var data = [];
     // Handle looking up all market pairs for the given market
@@ -5456,11 +5579,10 @@ function updateMarketChartData(market, page, full, callback){
 
 // Handle calculating the number of rows we can fit on screen
 function getDispensersRowCount(){
-    var height = $('#dispensers-lists').height(),
-        offset = 110, // offset for header/footer
-        row    = 31,  // height of 1 row in data
-        rows   = parseInt((height - offset) / row);
-    return rows;
+    var el = $('#dispensers-lists');
+    if(!el.length)
+        return null;
+    return getFittedRowCount(el.height(), 110, 31);
 }
 
 // Handle adding a market tab and content table
@@ -5532,7 +5654,10 @@ function updateDispensersView(id, query, force){
             data.push([name, o.escrow_quantity, o.give_quantity, o.give_remaining, o.satoshi_price, o.status, o.tx_hash, asset, o.source]);
         });
         try {
-            var table = $(tid + ' table.datatable').DataTable(DW.DISPENSERS_DATATABLE_CONFIG);
+            var el = $(tid + ' table.datatable');
+            if(!el.length || rows===null)
+                return;
+            var table = el.DataTable(DW.DISPENSERS_DATATABLE_CONFIG);
         } catch(e){
             console.log('error e,table=',e,table);
         }

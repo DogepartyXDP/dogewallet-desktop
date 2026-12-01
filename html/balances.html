@@ -363,11 +363,11 @@ $(document).ready(function(){
     // Display DOGE asset info
     loadAssetInfo('DOGE');
 
-    // Unbind the event to prevent duplicate listeners
-    $(window).unbind('resize');
+    // Remove resize handlers left behind by other pages, then bind ours
+    $(window).off('resize.dw');
 
     // Detect any window resizes and resize datatables to fit 
-    $(window).resize($.debounce(10,function(e){
+    $(window).on('resize.dw', $.debounce(10,function(e){
         var el    = $('#asset-info .panel-heading'),
             height = el.height(),
             width  = el.width();
