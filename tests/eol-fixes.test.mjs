@@ -45,9 +45,9 @@ test('indexed address records must match the address derived from the active see
     assert.equal(isIndexedAddressMatch({ type: 2, address: 'Dimported' }, null, null), true);
 });
 
-test('unsafe Multi Send UI and generation path are disabled', function(){
-    assert.doesNotMatch(sendSource, /id="send-button-multiple"/);
-    assert.match(sendSource, /Multi Send is disabled/);
+test('Multi Send stays available as in 0.9.34', function(){
+    assert.match(sendSource, /id="send-button-multiple"/);
+    assert.doesNotMatch(sendSource, /Multi Send is disabled/);
 });
 
 test('address copy dialog provides the selector used by its button', function(){
