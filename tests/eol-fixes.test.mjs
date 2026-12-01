@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
@@ -9,6 +9,21 @@ const sendSource = await readFile(new URL('../html/send.html', import.meta.url),
 const historySource = await readFile(new URL('../html/history/send.html', import.meta.url), 'utf8');
 const issuanceSource = await readFile(new URL('../html/issuance/token.html', import.meta.url), 'utf8');
 const tokenSelectSource = await readFile(new URL('../html/fields/token-name-select.html', import.meta.url), 'utf8');
+const indexSource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+async function readHtmlSources(directory){
+    const sources = [];
+    for(const entry of await readdir(directory, { withFileTypes: true })){
+        const url = new URL(entry.name + (entry.isDirectory() ? '/' : ''), directory);
+        if(entry.isDirectory())
+            sources.push(...await readHtmlSources(url));
+        else if(entry.name.endsWith('.html'))
+            sources.push(await readFile(url, 'utf8'));
+    }
+    return sources;
+}
+
+const tooltipSources = [indexSource, mainSource, ...await readHtmlSources(new URL('../html/', import.meta.url))];
 
 function loadFunction(source, name){
     const start = source.indexOf('function ' + name + '(');
@@ -85,4 +100,9 @@ test('named assets and subasset parents allow up to 12 characters', function(){
     assert.match(issuanceSource, /parts\[0\]\.length<4 \|\| parts\[0\]\.length>12/);
     assert.match(issuanceSource, /Token name must be between 4 and 12 characters!/);
     assert.match(issuanceSource, /Parent token name must be between 4 and 12 characters!/);
+});
+
+test('Bootstrap tooltips never enable HTML rendering', function(){
+    for(const source of tooltipSources)
+        assert.doesNotMatch(source, /^[^/\n]*\.tooltip\(\{[\s\S]{0,100}?html:\s*true/m);
 });

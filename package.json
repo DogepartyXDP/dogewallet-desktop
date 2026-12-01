@@ -41,5 +41,8 @@
     "moment": "2.31.0",
     "numeraljs": "1.5.6",
     "tiny-secp256k1": "2.2.5"
+  },
+  "overrides": {
+    "moment-timezone": "0.5.48"
   }
 }

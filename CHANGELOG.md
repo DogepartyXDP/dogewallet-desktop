@@ -1,4 +1,5 @@
 Version 0.10.0 - November 30th, 2026
+- Updated moment-timezone and made tooltips text-only to close Bootstrap XSS paths.
 - Fixed Multi Send second transactions being rejected by the network (#18).
 - Fixed signed messages to use the Dogecoin message format (#17).
 - Fixed Exchange controls after a refresh (#9) and kept DOGE first in balance and asset lists (#16).

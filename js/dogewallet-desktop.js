@@ -812,10 +812,10 @@ function updateWalletOptions(){
         lock = $('#lock');
     if(!ss.getItem('wallet')){
         icon.removeClass('fa-unlock').addClass('fa-lock');
-        lock.attr('data-original-title','<div class="nowrap">Unlock Wallet</div>');
+        lock.attr('data-original-title','Unlock Wallet');
     } else {
         icon.removeClass('fa-lock').addClass('fa-unlock');
-        lock.attr('data-original-title', '<div class="nowrap">Lock Wallet</div>');
+        lock.attr('data-original-title', 'Lock Wallet');
     }
     // Handle updating the settings screen
     $('#settings-address').val(DW.WALLET_ADDRESS);
@@ -5569,7 +5569,7 @@ function updateMarketAssetInfo(market){
                 html += '<a href="#" class="btn btn-xs btn-success pull-right" data-toggle="tooltip" data-placement="left" title="Leave Feedback" target="_blank"><i class="fa fa-lg fa-bullhorn auto-width"></i></a>'
                 $(sel + ' .reputation').html(html);
                 $('.rateit').rateit();
-                $('[data-toggle="tooltip"]').tooltip({ html: true });
+                $('[data-toggle="tooltip"]').tooltip({ html: false });
             }
         });
     });
@@ -5613,7 +5613,7 @@ function updateMarketOrdersView(market, address){
         },
         drawCallback: function(){
             // Initialize any tooltips
-            $('[data-toggle="tooltip"]').tooltip({ html: true });
+            $('[data-toggle="tooltip"]').tooltip({ html: false });
         },
         createdRow: function( row, data, idx ){
             var cls = (data[1]=='sell') ? 'red' : 'green',
