@@ -1304,6 +1304,22 @@ function getDOGEBalance(address, source, callback){
     }
 }
 
+// Keep the two protocol assets first without changing the order of other assets
+function orderAssetBalances(balances){
+    var doge      = [],
+        xdp       = [],
+        remaining = [];
+    (balances || []).forEach(function(item){
+        if(item && item.asset=='DOGE')
+            doge.push(item);
+        else if(item && item.asset=='XDP')
+            xdp.push(item);
+        else
+            remaining.push(item);
+    });
+    return doge.concat(xdp, remaining);
+}
+
 // Update address balances
 function updateWalletBalances( address, force ){
     var addr  = (address) ? address : DW.WALLET_ADDRESS,
@@ -1319,33 +1335,17 @@ function updateWalletBalances( address, force ){
         var doneCb = function(){
             var info = DW.TEMP_BALANCES;
             if(doge && xdp){
-                // Sort array to show items in the following order
-                // DOGE & XDP 1st and second
-                // Alphabetical order for asset name
+                // Sort the remaining assets alphabetically before pinning DOGE and XDP
                 info.data.sort(function(a,b){
-                    if(a.asset=='DOGE' && b.asset!='DOGE'){
+                    var strA = (a.asset_longname && a.asset_longname!='') ? a.asset_longname : a.asset,
+                        strB = (b.asset_longname && b.asset_longname!='') ? b.asset_longname : b.asset;
+                    if(strA < strB)
                         return -1;
-                    } else {
-                        if(a.asset.length==3 && b.asset.length>3)
-                            return -1;
-                        if(a.asset.length>3 && b.asset.length==3)
-                            return 1;
-                        if(a.asset.length==3 && b.asset.length==3){
-                            if(a < b)
-                                return -1;
-                            if(a > b)
-                                return 1;
-                        } else {
-                            var strA = (a.asset_longname && a.asset_longname!='') ? a.asset_longname : a.asset,
-                                strB = (b.asset_longname && b.asset_longname!='') ? b.asset_longname : b.asset;
-                            if(strA < strB)
-                                return -1;
-                            if(strA > strB)
-                                return 1;
-                        }                        
-                    }
+                    if(strA > strB)
+                        return 1;
                     return 0;
                 });
+                info.data = orderAssetBalances(info.data);
                 var arr = [info];
                 DW.WALLET_BALANCES.forEach(function(item){
                     if(item.address!=addr)
@@ -1777,7 +1777,7 @@ function updateBalancesList(){
                 cls: '' 
             });
         // Loop through balances and add
-        info.data.forEach(function(item){
+        orderAssetBalances(info.data).forEach(function(item){
             if(item.asset.length>=4 && item.asset!='DOGE'){
                 var asset   = (item.asset_longname!='') ? item.asset_longname : item.asset,
                     fmt     = (item.quantity.indexOf('.')!=-1) ? '0,0.00000000' : '0,0'
@@ -2606,7 +2606,7 @@ function cpMultiSecondSend(network, source, destination, memo, memo_is_hex, asse
             } else if(o.error){
                 var error = o.error.data.message;
                 // Retry if error is missing tx from mempool (wait a bit for it to propagate)
-                if(error.indexOf('No such mempool or blockchain transaction')){
+                if(error.indexOf('No such mempool or blockchain transaction') !== -1){
                     cnt++;
                     updateTransactionStatus('pending', 'Preparing to generate second transaction...');
                     // Retry in 2 seconds
@@ -3472,11 +3472,53 @@ function signP2SHTransaction(network, source, destination, unsignedTx, callback)
         sigType    = bitcoinjs.Transaction.SIGHASH_ALL;         // This shouldn't be changed unless you REALLY know what you're doing
     // Loop through all inputs and sign
     for (let i=0; i < dataTx.ins.length; i++) {
-        var sigHash    = dataTx.hashForSignature(i, bitcoinjs.script.decompile(dataTx.ins[i].script)[0], sigType),
+        var chunks = bitcoinjs.script.decompile(dataTx.ins[i].script),
+            pushes = [],
+            opcodeIndex = -1;
+        if(!chunks){
+            if(callback)
+                callback(false);
+            return;
+        }
+        for(var j=0; j < chunks.length; j++){
+            if(typeof chunks[j] === 'number'){
+                opcodeIndex = j;
+                break;
+            }
+            pushes.push(chunks[j]);
+        }
+        // Older servers appended the temporary P2SH output script without
+        // pushing it. It is only a signing placeholder and must not appear in
+        // the final scriptSig.
+        if(opcodeIndex !== -1){
+            var tail = chunks.slice(opcodeIndex);
+            if(tail.length !== 3 ||
+               tail[0] !== bitcoinjs.opcodes.OP_HASH160 ||
+               !tail[1] || tail[1].length !== 20 ||
+               tail[2] !== bitcoinjs.opcodes.OP_EQUAL){
+                if(callback)
+                    callback(false);
+                return;
+            }
+        } else if(pushes.length > 1) {
+            var possibleOutput = bitcoinjs.script.decompile(pushes[pushes.length - 1]);
+            if(possibleOutput && possibleOutput.length === 3 &&
+               possibleOutput[0] === bitcoinjs.opcodes.OP_HASH160 &&
+               possibleOutput[1] && possibleOutput[1].length === 20 &&
+               possibleOutput[2] === bitcoinjs.opcodes.OP_EQUAL)
+                pushes.pop();
+        }
+        if(!pushes.length){
+            if(callback)
+                callback(false);
+            return;
+        }
+        var redeemScript = pushes[pushes.length - 1],
+            sigHash    = dataTx.hashForSignature(i, redeemScript, sigType),
             sig        = keyPair.sign(sigHash),
-            encodedSig = bitcoinjs.script.signature.encode(sig, sigType),
-            compiled   = bitcoinjs.script.compile([encodedSig]);
-        dataTx.ins[i].script = buffer.Buffer.concat([compiled, dataTx.ins[i].script]);
+            encodedSig = bitcoinjs.script.signature.encode(sig, sigType);
+        // Rebuild the scriptSig from stack elements so every opcode is a push.
+        dataTx.ins[i].script = bitcoinjs.script.compile([encodedSig].concat(pushes));
     }
     var signedHex = dataTx.toHex();
     if(callback)
@@ -3510,8 +3552,13 @@ function getUTXOs(network, address, callback){
 function signMessage(network, source, message){
     var net = (network=='testnet') ? 'testnet' : 'mainnet',
         key = bc.PrivateKey.fromWIF(getPrivateKey(net, source)),
-        sig = bc.Message(message).sign(key);
-    return sig;
+        previousMagic = bc.Message.MAGIC_BYTES;
+    try {
+        bc.Message.MAGIC_BYTES = new bc.deps.Buffer('Dogecoin Signed Message:\n');
+        return bc.Message(message).sign(key);
+    } finally {
+        bc.Message.MAGIC_BYTES = previousMagic;
+    }
 }
 
 // Broadcast a given transaction
@@ -5087,7 +5134,8 @@ function updateMarketsView(market){
         rows  = getMarketsRowCount();
     if(!el.length || rows===null)
         return;
-    var table = el.DataTable(DW.MARKETS_DATATABLE_CONFIG);
+    var table = $.fn.DataTable.isDataTable(el[0]) ?
+        el.DataTable() : el.DataTable(DW.MARKETS_DATATABLE_CONFIG);
     // Define some random records/data for testing
     var data = [];
     // Handle looking up all market pairs for the given market
@@ -5114,7 +5162,7 @@ function updateMarketsView(market){
     table.clear();
     table.page.len(rows);
     table.rows.add(data);
-    table.draw();
+    table.draw(false);
 }
 
 // Handle removing a market

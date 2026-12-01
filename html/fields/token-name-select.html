@@ -32,7 +32,7 @@ $(document).ready(function(){
         html += '<option data-content="<img src=\'' + DW.EXPLORER_API + '/icon/' + o.asset + '.png\' class=\'fw-icon-20 margin-right-5\'>' + o.name +'">' + o.name + '</option>';
     } else {
         if(balances && balances.data){
-            balances.data.forEach(function(item){
+            orderAssetBalances(balances.data).forEach(function(item){
                 // Skip DOGE in some cases
                 if(item.asset=='DOGE' && (type=='destroy'||type=='dispenser'))
                     return;

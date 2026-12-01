@@ -1,4 +1,7 @@
 Version 0.10.0 - November 30th, 2026
+- Fixed Multi Send second transactions being rejected by the network (#18).
+- Fixed signed messages to use the Dogecoin message format (#17).
+- Fixed Exchange controls after a refresh (#9) and kept DOGE first in balance and asset lists (#16).
 - Updated the runtime to NW.js v0.121.0.
 - Patched jQuery, Bootstrap, CryptoJS, Highcharts, jQuery UI, Async, Moment, and tiny-secp256k1.
 - Fixed the address copy button and dispenser cost rounding (#23, #6).

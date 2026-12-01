@@ -7,6 +7,8 @@ const mainSource = await readFile(new URL('../js/dogewallet-desktop.js', import.
 const amountSource = await readFile(new URL('../html/fields/amount-doge.html', import.meta.url), 'utf8');
 const sendSource = await readFile(new URL('../html/send.html', import.meta.url), 'utf8');
 const historySource = await readFile(new URL('../html/history/send.html', import.meta.url), 'utf8');
+const issuanceSource = await readFile(new URL('../html/issuance/token.html', import.meta.url), 'utf8');
+const tokenSelectSource = await readFile(new URL('../html/fields/token-name-select.html', import.meta.url), 'utf8');
 
 function loadFunction(source, name){
     const start = source.indexOf('function ' + name + '(');
@@ -58,4 +60,29 @@ test('address copy dialog provides the selector used by its button', function(){
 test('DOGE history fallback uses the live SoChain v3 transaction API', function(){
     assert.match(historySource, /sochain\.com\/api\/v3\/transaction/);
     assert.doesNotMatch(historySource, /chain\.so\/api\/v2/);
+});
+
+test('asset balances keep DOGE first and XDP second', function(){
+    const orderAssetBalances = loadFunction(mainSource, 'orderAssetBalances');
+    const balances = [
+        { asset: 'ZETA' },
+        { asset: 'XDP' },
+        { asset: 'DOGE' },
+        { asset: 'ALPHA' }
+    ];
+    assert.deepEqual(
+        Array.from(orderAssetBalances(balances), function(item){ return item.asset; }),
+        ['DOGE', 'XDP', 'ZETA', 'ALPHA']
+    );
+    assert.deepEqual(balances.map(function(item){ return item.asset; }), ['ZETA', 'XDP', 'DOGE', 'ALPHA']);
+    assert.match(mainSource, /info\.data = orderAssetBalances\(info\.data\)/);
+    assert.match(mainSource, /orderAssetBalances\(info\.data\)\.forEach/);
+    assert.match(tokenSelectSource, /orderAssetBalances\(balances\.data\)\.forEach/);
+});
+
+test('named assets and subasset parents allow up to 12 characters', function(){
+    assert.match(issuanceSource, /vals\.name\.length<4 \|\| vals\.name\.length>12/);
+    assert.match(issuanceSource, /parts\[0\]\.length<4 \|\| parts\[0\]\.length>12/);
+    assert.match(issuanceSource, /Token name must be between 4 and 12 characters!/);
+    assert.match(issuanceSource, /Parent token name must be between 4 and 12 characters!/);
 });
