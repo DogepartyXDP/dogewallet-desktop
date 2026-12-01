@@ -6,7 +6,6 @@ Version 0.10.0 - November 30th, 2026
 - Fixed dispenser close, stale block data, Verify decoding, URI dialogs and broadcast error messages.
 - Added a check that the wallet seed derives an address before it can send or sign (#22).
 - Fixed the Exchange table paging and the transaction detail fallback.
-- Added a notice introducing PartyWallet.
 - macOS build is a notarized universal app for Apple Silicon and Intel.
 - Windows builds are unsigned with published SHA-256 checksums and also install on Windows on ARM.
 - Dropped the linux32 build because NW.js no longer ships it.

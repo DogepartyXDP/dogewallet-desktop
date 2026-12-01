@@ -3600,39 +3600,6 @@ function dialogMessage( title, message, error, closable, callback ){
     });
 }
 
-// Show the PartyWallet recommendation once per installed version
-function dialogPartyWallet(){
-    var version = (typeof nw !== 'undefined' && nw.App && nw.App.manifest) ? nw.App.manifest.version : '';
-    if(ls.getItem('partyWalletNoticeVersion') == version)
-        return;
-    BootstrapDialog.show({
-        type: 'type-default',
-        id: 'dialog-partywallet',
-        title: 'We recommend PartyWallet',
-        message: 'For the best experience going forward, we recommend PartyWallet. It supports Counterparty and Dogeparty in the same wallet, and you can import your DogeWallet passphrase or private keys in a few steps.',
-        closable: true,
-        closeByBackdrop: false,
-        onhidden: function(){
-            ls.setItem('partyWalletNoticeVersion', version);
-        },
-        buttons:[{
-            label: 'Get PartyWallet',
-            icon: 'fa fa-lg fa-fw fa-external-link',
-            cssClass: 'btn-primary',
-            action: function(){
-                var nw = require('nw.gui');
-                nw.Shell.openExternal('https://partywallet.io');
-            }
-        },{
-            label: 'Not now',
-            cssClass: 'btn-default',
-            action: function(msg){
-                msg.close();
-            }
-        }]
-    });
-}
-
 // Generic dialog box to handle simple messages
 function dialogConfirm( title, message, error, closable, callback, failCb ){
     var title = (error) ? '<i class="fa fa-lg fa-fw fa-exclamation-circle"></i> Error' : title; 
