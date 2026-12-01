@@ -1,5 +1,5 @@
 {
-  "bundleIdentifier": "io.dogewallet.desktop",
+  "bundleIdentifier": "com.nw-builder.dogewallet",
   "macIcon": "images/DogeWallet.icns",
   "urlSchemes": [
     {
