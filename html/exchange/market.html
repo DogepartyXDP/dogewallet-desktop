@@ -661,12 +661,16 @@ $(document).ready(function(){
                 $('#' + id + '-total').closest('.form-group').addClass('has-error has-danger');
             }
             // Verify that the amount is valid (divisible/integer)
-            if(!DW.ASSET_DIVISIBLE[asset1] && vals[id + '-amount'].split('.')[1]!='00000000'){
+            if(typeof DW.ASSET_DIVISIBLE[asset1] !== 'boolean'){
+                errors.push('Asset divisibility is still loading. Please try again.');
+            } else if(!DW.ASSET_DIVISIBLE[asset1] && isNaN(DogeWalletDex.toProtocolQuantity(vals[id + '-amount'], false))){
                 errors.push('Your ' + id + ' amount must be an integer!');
                 $('#' + id + '-amount').closest('.form-group').addClass('has-error has-danger');
             }
             // Verify that the price and total are valid (divisible/integer)
-            if(!DW.ASSET_DIVISIBLE[asset2] && vals[id + '-total'].split('.')[1]!='00000000'){
+            if(typeof DW.ASSET_DIVISIBLE[asset2] !== 'boolean'){
+                errors.push('Asset divisibility is still loading. Please try again.');
+            } else if(!DW.ASSET_DIVISIBLE[asset2] && isNaN(DogeWalletDex.toProtocolQuantity(vals[id + '-total'], false))){
                 errors.push('Your ' + id + ' total must be an integer!');
                 $('#' + id + '-total').closest('.form-group').addClass('has-error has-danger');
             }

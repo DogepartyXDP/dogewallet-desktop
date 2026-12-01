@@ -243,7 +243,8 @@ $(document).ready(function(){
             [name, asset] = String(data[0]).split('|');
         DW.DIALOG_DATA = {
             name: name,
-            asset: asset
+            asset: asset,
+            tx_hash: data[6]
         };
         dialogCloseDispenser();
         // openMarket(market, false);

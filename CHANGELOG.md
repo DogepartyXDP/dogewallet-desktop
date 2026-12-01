@@ -2,6 +2,8 @@ Version 0.10.0 - November 30th, 2026
 - Updated the runtime to NW.js v0.121.0.
 - Patched jQuery, Bootstrap, CryptoJS, Highcharts, jQuery UI, Async, Moment, and tiny-secp256k1.
 - Fixed the address copy button and dispenser cost rounding (#23, #6).
+- Fixed DEX divisibility, duplicate DOGEpay, MPMA divisibility and lost descriptions on lock.
+- Fixed dispenser close, stale block data, Verify decoding, URI dialogs and broadcast error messages.
 - Added a check that the wallet seed derives an address before it can send or sign (#22).
 - Fixed the Exchange table paging and the transaction detail fallback.
 - Added a notice introducing PartyWallet.

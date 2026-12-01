@@ -16,6 +16,10 @@ DW = {};
 // Define object to hold data for dialog boxes
 DW.DIALOG_DATA = {};
 
+// Track URI dialogs so repeated app-open events cannot create duplicate dialog ids
+DW.URI_DIALOG_ACTIVE = false;
+DW.URI_PENDING = null;
+
 // Define list of API keys used
 DW.API_KEYS = {};
 
@@ -98,6 +102,7 @@ DW.BASE_DISPENSERS    = DW.BASE_DISPENSERS.slice(0, 10); // Limit dispenser watc
 DW.DOGEPAY_ORDERS  = JSON.parse(ls.getItem('dogepayOrders'))  || {}; // array of order tx_hashes to monitor for DOGEpay transactions
 DW.DOGEPAY_MATCHES = JSON.parse(ls.getItem('dogepayMatches')) || {}; // array of order matches that have seen/processed
 DW.DOGEPAY_QUEUE   = JSON.parse(ls.getItem('dogepayQueue'))   || {}; // Array of dogepay transactions to process
+DW.DOGEPAY_INFLIGHT = {}; // Active automatic payments, keyed by network and order match
 // Example of how DOGEPAY data is stored 
 // DW.DOGEPAY_ORDERS[network][address][order_hash] = autopay;                        // (autopay 0=false, 1=true)
 // DW.DOGEPAY_MATCHES[network][order_hash]         = [order_match1, order_match2];   // Array of order match transactions that have been seen/added to queue
@@ -106,6 +111,7 @@ DW.DOGEPAY_QUEUE   = JSON.parse(ls.getItem('dogepayQueue'))   || {}; // Array of
 // Define cache for asset information
 // We cache the data in order to reduce duplicate API calls as much as possible
 DW.ASSET_INFO  = {};
+DW.TRANSACTION_SIZE_GUARD = DogeWalletTransactionHelpers.createLatestRequestGuard();
 // Example of cached asset data
 // DW.ASSET_INFO['DOGE'] = {
 //     block:     0, // Block # when data was last updated
@@ -343,10 +349,10 @@ function resetWallet(){
     DW.WALLET_KEYS      = {};
     DW.WALLET_FORMAT    = 0;
     DW.WALLET_ENCRYPTED = 0;
-    DW.BTCPAY_ORDERS    = {};
-    DW.BTCPAY_MATCHES   = {};
-    DW.BTCPAY_QUEUE     = {};
-    DW.BTCPAY_ORDERS    = {}
+    DW.DOGEPAY_ORDERS   = {};
+    DW.DOGEPAY_MATCHES  = {};
+    DW.DOGEPAY_QUEUE    = {};
+    DW.DOGEPAY_INFLIGHT = {};
     DW.BASE_MARKETS     = DW.DEFAULT_MARKETS;
     DW.BASE_DISPENSERS  = DW.DEFAULT_DISPENSERS;
 }
@@ -816,11 +822,16 @@ function updateWalletOptions(){
     $('#settings-network').val(DW.WALLET_NETWORK);
     $('#settings-address-label').val(DW.WALLET_ADDRESS_LABEL);
     // Handle updating footer info
-    var net   = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet';
+    var net   = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
         last  = ls.getItem('networkInfoLastUpdated') || '',
         block = (DW.NETWORK_INFO.network_info) ? DW.NETWORK_INFO.network_info[net].block_height : 'NA';
+    if(shouldRefreshNetworkInfo(last, Date.now()))
+        last = '';
     $('.footer-current-block').text('Block ' + numeral(block).format('0,0'));
-    $('.footer-last-updated').html('Last updated <span data-livestamp='  + last.substr(0,last.length-3) + ' class="nowrap"></span>');
+    if(last=='')
+        $('.footer-last-updated').text('Last updated NA');
+    else
+        $('.footer-last-updated').html('Last updated <span data-livestamp='  + last.substr(0,last.length-3) + ' class="nowrap"></span>');
     $('.footer-current-price').text('$' + numeral(getAssetPrice('XDP')).format('0,0.00') + ' USD');
     var info = getWalletAddressInfo(DW.WALLET_ADDRESS),
         canAccess = canAccessWalletAddress(DW.WALLET_ADDRESS);
@@ -877,7 +888,7 @@ function getAssetPrice(id, full){
 
 // Handle retrieving asset information from explorer and handing the data to a callback function
 // We cache the information between blocks to reduce the number of duplicate API calls
-function getAssetInfo(asset, callback, force){
+function getAssetInfo(asset, callback, force, errorCallback){
     var net    = (DW.WALLET_NETWORK==2)  ? 'testnet' : 'mainnet',
         block  = (DW.NETWORK_INFO.network_info) ? DW.NETWORK_INFO.network_info[net].block_height : 1,
         data   = DW.ASSET_INFO[asset] || false,
@@ -887,13 +898,15 @@ function getAssetInfo(asset, callback, force){
     if(!DW.ASSET_INFO[asset])
         DW.ASSET_INFO[asset] = {}
     if(update){
-        $.getJSON( DW.EXPLORER_API + '/api/asset/' + asset, function( o ){
+        var request = $.getJSON( DW.EXPLORER_API + '/api/asset/' + asset, function( o ){
             o.block = block;
             o.collapsed = data.collapsed;
             DW.ASSET_INFO[asset] = o;
             if(typeof callback === 'function')
                 callback(o);
         });
+        if(typeof errorCallback === 'function')
+            request.fail(errorCallback);
     } else {
         callback(data);
     }
@@ -1178,18 +1191,17 @@ function autoDogepay(network, o){
         size    = 350,                              // 1 input is about 300 bytes... (TODO - Get actual tx size via pre-flight check)
         // fee_sat = getSatoshis(((fee / 1000) * size) * 0.00000001);
         fee_sat = 100000000;
+    if(!(a||b) || !DogeWalletDex.claimDogepay(DW.DOGEPAY_INFLIGHT, network, o))
+        return;
     // Check status of the wallet and hot-swap wallet into place if needed
     if(a==null){
-        // If no wallet/dogepayWallet is found, bail out
-        if(b==null){
-            return;
-        } else {
-            ss.setItem('wallet',b);
-            c = true;
-        }
+        ss.setItem('wallet',b);
+        c = true;
     }
     // Handle automatically creating/signing/broadcasting the DOGEpay tx
     cpDogepay(network, o.source, id, fee_sat, function(tx){
+        if(!DogeWalletDex.completeDogepay(DW.DOGEPAY_INFLIGHT, network, o))
+            return;
         // Only proceed if we have a valid tx hash for the broadcast tx... otherwise leave in queue so we can try again
         if(tx){
             dialogMessage('<i class="fa fa-lg fa-check"></i> DOGEPay Successful', '<center>Your DOGE payment has been broadcast to the network and your order should complete shortly.' +
@@ -1600,11 +1612,17 @@ function getAddressHistory(address, asset=''){
     return info;
 }
 
+// Determine whether cached network information is missing, stale, or invalid
+function shouldRefreshNetworkInfo(last, now){
+    var timestamp = Number(last),
+        maxAge = 300000; // 5 minutes
+    return !isFinite(timestamp) || timestamp <= 0 || timestamp > now || timestamp + maxAge <= now;
+}
+
 // Handle updating basic wallet information via a call to explorer API
 function updateNetworkInfo( force ){
-    var last = ls.getItem('networkInfoLastUpdated') || 0,
-        ms   = 300000; // 5 minutes
-    if((parseInt(last) + ms)  <= Date.now() || force ){
+    var last = ls.getItem('networkInfoLastUpdated') || 0;
+    if(shouldRefreshNetworkInfo(last, Date.now()) || force ){
         // DOGE/USD Price
         $.getJSON( DW.EXPLORER_API + '/api/network', function( data ){
             if(data){
@@ -1629,7 +1647,9 @@ function cbError(o, msg, callback){
 }
 
 // Convert an amount to satoshis
-function getSatoshis(amount){
+function getSatoshis(amount, divisible){
+    if(typeof divisible === 'boolean')
+        return DogeWalletDex.toProtocolQuantity(amount, divisible);
     var num = numeral(amount);
     if(/\./.test(amount))
         num.multiply(100000000);
@@ -2437,18 +2457,38 @@ function array2Object(arr){
 
 // Handle extracting error message from Counterparty API response 
 function getCpErrorMessage(o, defaultMessage){
-    var msg = defaultMessage;
-    // If we have responseJSON, use it
-    if(o && o.responseJSON)
-        o = o.responseJSON;
-    if(o && o.error){
-        if(o.error.data && o.error.data.message){
-            msg = o.error.data.message;
-        } else if(o.error.message){
-            msg = o.error.message;
-        } else {
-            msg = o.error;
+    var response = (o && o.responseJSON) ? o.responseJSON : o,
+        msg = false,
+        status = (o && typeof o.status === 'number' && o.status > 0) ? 'HTTP ' + o.status : '';
+
+    function extractMessage(value){
+        if(typeof value === 'string')
+            return value;
+        if(Array.isArray(value))
+            return value.map(extractMessage).filter(Boolean).join('; ');
+        if(value && typeof value === 'object'){
+            if(value.data && value.data.message)
+                return extractMessage(value.data.message);
+            return extractMessage(value.message || value.error || value.reason);
         }
+        return false;
+    }
+
+    if(response)
+        msg = extractMessage(response.error || response.message || response.errors);
+    if(!msg && o && o.responseText)
+        msg = extractMessage(o.responseText);
+    if(msg){
+        msg = msg.trim().replace(/\b(?:0x)?[0-9a-f]{128,}\b/gi, '[transaction data omitted]');
+        if(msg=='[transaction data omitted]')
+            msg = false;
+    }
+    msg = msg || defaultMessage;
+    if(status){
+        if(o.statusText)
+            status += ' ' + o.statusText;
+        if(msg.indexOf(status)==-1)
+            msg += ' (' + status + ')';
     }
     return msg;
 }
@@ -3050,22 +3090,24 @@ function createMultiSend(network, source, destination, memo, memo_is_hex, asset,
 // Handle creating issuance transaction
 function createIssuance(network, source, asset, quantity, divisible, description, destination, fee, reset, callback){
     // console.log('createIssuance=', network, source, asset, quantity, divisible, description, destination, fee, callback);
-    var data = {
+    var metadata = DogeWalletTransactionHelpers.getIssuanceMetadata(description),
+        data = {
        method: "create_issuance",
        params: {
             source: source,
             asset: asset,
             quantity: parseInt(quantity),
             divisible: (divisible) ? 1 : 0,
-            description: (description=='LOCK') ? null : description,
             transfer_destination: (destination) ? destination : null,
             reset: (reset) ? true : false,
-            lock: (description=='LOCK') ? true : false,
+            lock: metadata.lock,
             fee: parseInt(fee)
         },
         jsonrpc: "2.0",
         id: 0
     };
+    if(metadata.includeDescription)
+        data.params.description = metadata.description;
     cpRequest(network, data, function(o){
         if(typeof callback === 'function')
             callback(o);
@@ -4169,18 +4211,28 @@ function dialogOrder(){
 }
 
 // 'Sign Message' dialog box
-function dialogSignMessage(){
+function dialogSignMessage(uriAction){
     // Make sure wallet is unlocked
-    if(dialogCheckLocked('sign a message'))
+    if(dialogCheckLocked('sign a message')){
+        if(uriAction)
+            finishURIAction();
         return;
-    if(dialogCheckAddressAccess('sign a message', DW.WALLET_ADDRESS))
+    }
+    if(dialogCheckAddressAccess('sign a message', DW.WALLET_ADDRESS)){
+        if(uriAction)
+            finishURIAction();
         return;
+    }
     BootstrapDialog.show({
         type: 'type-default',
         id: 'dialog-sign-message',
         closeByBackdrop: false,
         title: '<i class="fa fa-fw fa-envelope"></i> Sign Message',
         message: $('<div></div>').load('html/sign/message.html'),
+        onhidden: function(){
+            if(uriAction)
+                finishURIAction();
+        }
     });
 }
 
@@ -4330,13 +4382,17 @@ function dialogCloseDispenser(){
 
 
 // Confirm with user that they want to perform a callback to a remote server
-function dialogConfirmCallback(data){
+function dialogConfirmCallback(uriAction){
     BootstrapDialog.show({
         type: 'type-default',
         id: 'dialog-confirm-callback',
         closeByBackdrop: false,
         title: '<i class="fa fa-fw fa-question-circle"></i> Send data to remote server?',
-        message: $('<div></div>').load('html/callback.html')
+        message: $('<div></div>').load('html/callback.html'),
+        onhidden: function(){
+            if(uriAction)
+                finishURIAction();
+        }
     }); 
 }
 
@@ -4779,6 +4835,25 @@ function getUrlHostname(url){
     return host;
 }
 
+// Serialize URI dialogs and retain the newest event while one is open
+function beginURIAction(data){
+    if(DW.URI_DIALOG_ACTIVE){
+        DW.URI_PENDING = data;
+        return false;
+    }
+    DW.URI_DIALOG_ACTIVE = true;
+    return true;
+}
+
+function finishURIAction(){
+    DW.URI_DIALOG_ACTIVE = false;
+    if(DW.URI_PENDING){
+        var data = DW.URI_PENDING;
+        DW.URI_PENDING = null;
+        setTimeout(function(){ processURIData(data); }, 0);
+    }
+}
+
 // Handle processing any URI data that is passed
 function processURIData(data){
     if(data){
@@ -4830,6 +4905,8 @@ function processURIData(data){
                 // Check if wallet is locked... if so, notify user that they have to unlock wallet
                 if(dialogCheckLocked('sign a message', cb))
                     return;
+                if(!beginURIAction(data))
+                    return;
                 if(o.callback){
                     // Use given address or default to current address
                     var addr = (o.address) ? o.address : DW.WALLET_ADDRESS,
@@ -4843,11 +4920,13 @@ function processURIData(data){
                             o.signature = sig;
                             // Confirm with user that they want to perform callback to remote server
                             DW.DIALOG_DATA = o;
-                            dialogConfirmCallback();
+                            dialogConfirmCallback(true);
                         } else {
+                            finishURIAction();
                             dialogMessage('Error','Error while trying to sign message!', true);
                         }
                     } else {
+                        finishURIAction();
                         dialogMessage('Error','Unable to sign message with given address!', true);
                     }
                 } else {
@@ -4855,7 +4934,7 @@ function processURIData(data){
                     DW.DIALOG_DATA = {
                         message: o.message || '',
                     }
-                    dialogSignMessage();
+                    dialogSignMessage(true);
                 }
             }
             // Show 'Broadcast' dialog box and pass message to broadcast
@@ -5091,17 +5170,35 @@ function removeMarket(market){
 // Handle opening a market for viewing
 function openMarket(market, win){
     // console.log('openMarket market, win=',market,win);
-    // Stash market data so we can easily reference when market loads
-    DW.DIALOG_DATA = {
-        market: market
-    };
-    // Open market in new window
-    if(win){
-
-    // Open market in exiting window
-    } else {
-        loadPage('market');
-    }
+    var assets = String(market).split('/'),
+        resolved = [],
+        remaining = assets.length,
+        failed = false;
+    if(assets.length!=2)
+        return;
+    assets.forEach(function(asset, idx){
+        getAssetInfo(asset, function(o){
+            if(failed)
+                return;
+            if(!DogeWalletDex.cacheAssetDivisibility(DW.ASSET_DIVISIBLE, asset, o)){
+                failed = true;
+                dialogMessage('Error', 'Unable to retrieve asset divisibility for ' + asset + '.', true);
+                return;
+            }
+            resolved[idx] = o.asset;
+            remaining--;
+            if(remaining==0){
+                DW.DIALOG_DATA = { market: resolved.join('/') };
+                if(!win)
+                    loadPage('market');
+            }
+        }, false, function(){
+            if(!failed){
+                failed = true;
+                dialogMessage('Error', 'Unable to retrieve asset divisibility for ' + asset + '.', true);
+            }
+        });
+    });
 }
 
 
@@ -5136,6 +5233,15 @@ function updateMarketBalancesView(){
     $('#sell-balance').val(numeral(balA).format('0,0.00000000'));
 }   
 
+function updateMarketDivisibilityState(market, error){
+    var ready = DogeWalletDex.getMarketFormats(market, DW.ASSET_DIVISIBLE)!==null;
+    if(market==DW.MARKET_NAME)
+        $('#market-buy-form button[type="submit"], #market-sell-form button[type="submit"]').prop('disabled', !ready);
+    if(error && market==DW.MARKET_NAME)
+        dialogMessage('Error', 'Unable to retrieve divisibility for ' + error + '. Order entry remains disabled.', true);
+    return ready;
+}
+
 // Handle updating/displaying market information
 function updateMarket(market, force){
     var net    = (DW.WALLET_NETWORK==2)  ? 'testnet' : 'mainnet',
@@ -5146,6 +5252,7 @@ function updateMarket(market, force){
     // Initialize the market data cache
     if(!DW.MARKET_DATA[market])
         DW.MARKET_DATA[market] = {}
+    updateMarketDivisibilityState(market);
     //  Update the buy/sell asset balances
     updateMarketBalancesView();    
     if(update){
@@ -5265,6 +5372,9 @@ function updateMarketBasicsView( market ){
 
 // Handle updating market 'Orderbook' view
 function updateMarketOrderbookView( market ){
+    var formats = DogeWalletDex.getMarketFormats(market, DW.ASSET_DIVISIBLE);
+    if(!formats)
+        return;
     var o = DW.MARKET_DATA[market].orderbook;
     // Update the market depth chart
     updateMarketDepthChart(market, o);
@@ -5307,16 +5417,15 @@ function updateMarketOrderbookView( market ){
         },
         drawCallback: function( settings ){
             // Display total amount 
-            $('#orderbook-sells .total-amount').text(numeral(asks).format('0,0.00000000'));
+            $('#orderbook-sells .total-amount').text(numeral(asks).format(formats.amount));
             // Set default buy price  (lowest sell order)
             $('#buy-price').val(ask);
         },
         createdRow: function( row, data, idx ){
-            var fmt = '0,0.00000000'
-            $('td', row).eq(0).text(numeral(data[0]).format(fmt));
-            $('td', row).eq(1).text(numeral(data[1]).format(fmt));
-            $('td', row).eq(2).text(numeral(data[2]).format(fmt));
-            $('td', row).eq(3).text(numeral(data[3]).format(fmt));
+            $('td', row).eq(0).text(numeral(data[0]).format(formats.price));
+            $('td', row).eq(1).text(numeral(data[1]).format(formats.amount));
+            $('td', row).eq(2).text(numeral(data[2]).format(formats.total));
+            $('td', row).eq(3).text(numeral(data[3]).format(formats.total));
         }
     });
     // Initialize the buy orders table
@@ -5336,22 +5445,24 @@ function updateMarketOrderbookView( market ){
         },
         drawCallback: function( settings ){
             // Display total amount
-            $('#orderbook-buys .total-amount').text(numeral(bids).format('0,0.00000000'));
+            $('#orderbook-buys .total-amount').text(numeral(bids).format(formats.total));
             // Set default sell price (highest buy order)
             $('#sell-price').val(bid);
         },
         createdRow: function( row, data, idx ){
-            var fmt = '0,0.00000000'
-            $('td', row).eq(0).text(numeral(data[0]).format(fmt));
-            $('td', row).eq(1).text(numeral(data[1]).format(fmt));
-            $('td', row).eq(2).text(numeral(data[2]).format(fmt));
-            $('td', row).eq(3).text(numeral(data[3]).format(fmt));
+            $('td', row).eq(0).text(numeral(data[0]).format(formats.price));
+            $('td', row).eq(1).text(numeral(data[1]).format(formats.amount));
+            $('td', row).eq(2).text(numeral(data[2]).format(formats.total));
+            $('td', row).eq(3).text(numeral(data[3]).format(formats.total));
         }
     });
 }
 
 // Handle updating market history view
 function updateMarketHistoryView(market, address){
+    var formats = DogeWalletDex.getMarketFormats(market, DW.ASSET_DIVISIBLE);
+    if(!formats)
+        return;
     var info = DW.MARKET_DATA[market],
         o    = (address) ? info.trades : info.history,
         data = [];
@@ -5383,13 +5494,12 @@ function updateMarketHistoryView(market, address){
             emptyTable: "No trades found"
         },
         createdRow: function( row, data, idx ){
-            var fmt = '0,0.00000000'
             var cls = (data[1]=='sell') ? 'red' : 'green';
             $('td', row).eq(0).html('<a href="' + DW.EXPLORER_API + '/tx/' + data[5] + '" target="_blank">' + moment.unix(data[0]).format('MM/DD/YY HH:mm') + '</a>');
             $('td', row).eq(1).removeClass('red green').addClass(cls);
-            $('td', row).eq(2).text(numeral(data[2]).format(fmt));
-            $('td', row).eq(3).text(numeral(data[3]).format(fmt));
-            $('td', row).eq(4).text(numeral(data[4]).format(fmt));
+            $('td', row).eq(2).text(numeral(data[2]).format(formats.price));
+            $('td', row).eq(3).text(numeral(data[3]).format(formats.amount));
+            $('td', row).eq(4).text(numeral(data[4]).format(formats.total));
         }
     });
 }
@@ -5401,9 +5511,8 @@ function updateMarketAssetInfo(market){
         var sel = '#asset' + (idx+1) + '-info';
         // Handle requesting asset info
         getAssetInfo(asset, function(o){
-            if(o.asset){
+            if(o.asset && DogeWalletDex.cacheAssetDivisibility(DW.ASSET_DIVISIBLE, asset, o)){
                 // Set quick reference flag divisibiliy
-                DW.ASSET_DIVISIBLE[o.asset] = o.divisible;
                 // DW.'ASSET' + (idx+1) + '_DIVISIBLE'] = o.divisible;
                 var fmt    = (o.divisible) ? '0,0.00000000' : '0,0',
                     lock   = $(sel + ' .supply-lock'),
@@ -5422,8 +5531,20 @@ function updateMarketAssetInfo(market){
                 usd.text(numeral(o.estimated_value.usd).format('0,0.00'));
                 icon.attr('src',DW.EXPLORER_API + '/icon/' + asset + '.png');
                 more.attr('href',DW.EXPLORER_API + '/asset/' + asset);
+                if(updateMarketDivisibilityState(market)){
+                    if(DW.MARKET_DATA[market].orderbook)
+                        updateMarketOrderbookView(market);
+                    if(DW.MARKET_DATA[market].history)
+                        updateMarketHistoryView(market);
+                    if(DW.MARKET_DATA[market].trades)
+                        updateMarketHistoryView(market, DW.WALLET_ADDRESS);
+                    if(DW.MARKET_DATA[market].orders)
+                        updateMarketOrdersView(market, DW.WALLET_ADDRESS);
+                }
+            } else {
+                updateMarketDivisibilityState(market, asset);
             }
-        });
+        }, false, function(){ updateMarketDivisibilityState(market, asset); });
         // Handle requesting reputation info from coindaddy.io
         getAssetReputationInfo(asset, function(o){ 
             if(!o.error){
@@ -5443,6 +5564,9 @@ function updateMarketAssetInfo(market){
 // Handle updating 'my open orders' view
 function updateMarketOrdersView(market, address){
     // console.log('updateMarketOrders market,address=',market,address);
+    var formats = DogeWalletDex.getMarketFormats(market, DW.ASSET_DIVISIBLE);
+    if(!formats)
+        return;
     var o = DW.MARKET_DATA[market].orders;
     var data = [];
     $.each(o.data, function(idx, item){
@@ -5477,16 +5601,15 @@ function updateMarketOrdersView(market, address){
             $('[data-toggle="tooltip"]').tooltip({ html: true });
         },
         createdRow: function( row, data, idx ){
-            var fmt = '0,0.00000000',
-                cls = (data[1]=='sell') ? 'red' : 'green',
+            var cls = (data[1]=='sell') ? 'red' : 'green',
                 blk = 
                 txt = '<a data-toggle="tooltip" data-placement="right" title="Order expires at block #' + numeral(data[6]).format('0,0') + '"><i class="fa fa-lg fa-info-circle"></i></a>';
             txt += '<a href="' + DW.EXPLORER_API + '/tx/' + data[5] + '" target="_blank">' + moment.unix(data[0]).format('MM/DD/YY HH:mm') + '</a>';;
             $('td', row).eq(0).html(txt);
             $('td', row).eq(1).removeClass('red green').addClass(cls);
-            $('td', row).eq(2).text(numeral(data[2]).format(fmt));
-            $('td', row).eq(3).text(numeral(data[3]).format(fmt));
-            $('td', row).eq(4).text(numeral(data[4]).format(fmt));
+            $('td', row).eq(2).text(numeral(data[2]).format(formats.price));
+            $('td', row).eq(3).text(numeral(data[3]).format(formats.amount));
+            $('td', row).eq(4).text(numeral(data[4]).format(formats.total));
             $('td', row).eq(5).html('<a href="#" class="red cancel-button" data-toggle="tooltip" data-placement="left" title="Cancel" data-tx="' + data[7] + '"><i class="fa fa-lg fa-times-circle auto-width"></i></a>');
         }
     });
@@ -5993,17 +6116,6 @@ function getArrayItemByType(arr, type){
     });
     return rec;
 }
-
-// Function to handle returning specific record type from array
-function getArrayItemByType(arr, type){
-    rec = false;
-    arr.forEach(function(item){
-        if(item.type==type)
-            rec = item
-    });
-    return rec;
-}
-
 
 // Function to normalize JSON and display enhanced asset info
 function showExtendedAssetInfo(json){
@@ -6517,14 +6629,23 @@ function checkDonate(network, source, destination, unsignedTx){
     return unsignedTx;
 }
 
-// Function to handle generating transactions to determine actual tx size (used in fee estimation)
-function updateTransactionSize(additionalSize=0){
-    var submit = $('#btn-submit');
-    // Disable submit button and set flag to ignore clicks
+// Disable submission while transaction size inputs or estimates are pending
+function beginTransactionSizeUpdate(){
+    var request = DW.TRANSACTION_SIZE_GUARD.next(),
+        submit = $('#btn-submit');
     DW.IGNORE_SUBMIT = true;
     submit.addClass("disabled")
     updateTransactionStatus('pending', 'Calculating transaction fees...');
+    return request;
+}
+
+// Function to handle generating transactions to determine actual tx size (used in fee estimation)
+function updateTransactionSize(additionalSize=0){
+    var submit = $('#btn-submit'),
+        request = beginTransactionSizeUpdate();
     generateTransaction(function(o){
+        if(!DW.TRANSACTION_SIZE_GUARD.isCurrent(request))
+            return;
         if(o && o.result){
             var network = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
                 source  = DW.WALLET_ADDRESS,
@@ -6533,6 +6654,8 @@ function updateTransactionSize(additionalSize=0){
             DW.ADS_DISABLE = true;
             // Sign the tx, so we can get the actual transaction size
             signTransaction(network, source, dest, o.result, function(signedTx){
+                if(!DW.TRANSACTION_SIZE_GUARD.isCurrent(request))
+                    return;
                 var txHex = (signedTx) ? signedTx : o.result;
                     tx    = bitcoinjs.Transaction.fromHex(txHex),
                     sz    = tx.virtualSize();
@@ -6553,6 +6676,7 @@ function updateTransactionSize(additionalSize=0){
                 submit.removeClass("disabled")
             });
         } else {
+            DW.ADS_DISABLE = false;
             updateTransactionStatus('clear');
             // Enable submit button and set flag to ignore clicks
             DW.IGNORE_SUBMIT = false;
