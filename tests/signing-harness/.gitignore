@@ -1,0 +1,7 @@
+# Keep harness outputs and local secret fixtures out of git (run job files hold the test keys).
+runs/
+work-apps/
+results/
+fixtures/test-keys.json
+fixtures/*-old-profile/
+fixtures/*-old-profile.meta.json
