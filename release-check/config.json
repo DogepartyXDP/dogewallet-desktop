@@ -1,0 +1,18 @@
+{
+  "watchAddress": "DMSF1D244wtZNrujNmYwBEpbriNBsq9fJh",
+  "destinationAddress": "DPU1qmsXWZmxuD8NcxmxjsLz21NuQAr45o",
+  "appOwnedHosts": [
+    "public.tokenscan.io",
+    "dogeparty.tokenscan.io",
+    "dogeparty-testnet.tokenscan.io"
+  ],
+  "testnetProbeUrl": "https://public.tokenscan.io:14006/",
+  "mpmaSource": {
+    "address": "DPU1qmsXWZmxuD8NcxmxjsLz21NuQAr45o",
+    "pubkey": "02baf6d21fcf5b1b7583798329eae9083e063d8c51d9545c2a4f702e997ee20cd8"
+  },
+  "mpmaDestinations": [
+    "DMSF1D244wtZNrujNmYwBEpbriNBsq9fJh",
+    "DBNapxtkJohYvxp7hYkpdLqn5GDo6dSnn4"
+  ]
+}

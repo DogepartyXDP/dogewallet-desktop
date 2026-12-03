@@ -19,5 +19,14 @@
     "icon": "misc/DogeWallet.png",
     "installer": "misc/install.sh",
     "desktop": "misc/DogeWallet.desktop"
+  },
+  "windows": {
+    "icon": "images/dogewallet-icon.ico",
+    "productName": "DogeWallet",
+    "companyName": "DogeWallet",
+    "companyShortName": "DogeWallet",
+    "productShortName": "DW",
+    "internalName": "dw_exe",
+    "copyright": "2026 DogeWallet"
   }
 }
