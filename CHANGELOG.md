@@ -1,17 +1,40 @@
-Version 0.10.0 - November 30th, 2026
+Version 0.10.0 - December 2nd, 2026
 - Updated moment-timezone and made tooltips text-only to close Bootstrap XSS paths.
-- Fixed Multi Send second transactions being rejected by the network (#18).
+- Fixed the broken XDP icon on Linux, where file names are case-sensitive.
+- Gave the Windows app its wallet icon and name again instead of the NW.js defaults.
+- Prevented remote data, metadata, URLs, and error messages from injecting HTML.
+- Made every Multi Send second transaction push-only (#18).
+- Fixed Multi Send asset lookup failures and second-transaction errors.
+- Refused Multi Send from watch-only addresses before attempting key derivation.
+- Sent Multi Send quantities as JSON integers accepted by the Dogeparty API.
+- Kept DEX and Multi Send quantities exact and rejected values too large for the API.
+- Kept full 64-bit transaction quantities exact in Verify.
+- Kept the wallet usable after an in-app reload.
+- Fixed link-driven testnet message signing.
+- Fixed watch-only fee estimates and explained why watch-only addresses have no private key.
+- Recovered from rate limits and missing explorer, asset, fee, price, and network data.
+- Read the current dogechain balance format so the DOGE balance fallback works again.
+- Preserved typed token names and generated numeric names across the full valid uint64 range.
+- Kept empty token selectors, Create Dispenser, and Destroy usable when asset data is unavailable.
+- Rejected malformed settings amounts and restored locked settings controls.
+- Kept fee estimation and forms usable when transaction size or network rates are unavailable.
+- Prevented the Exchange depth chart from running before its view is loaded.
+- Drew the Exchange price chart once its chart view loads, so it no longer stays blank.
+- Kept the Exchange charts looking as before on Highcharts 13 (light background in dark mode, readable text, normal candle widths).
 - Fixed signed messages to use the Dogecoin message format (#17).
 - Fixed Exchange controls after a refresh (#9) and kept DOGE first in balance and asset lists (#16).
 - Updated the runtime to NW.js v0.121.0.
 - Patched jQuery, Bootstrap, CryptoJS, Highcharts, jQuery UI, Async, Moment, and tiny-secp256k1.
 - Fixed the address copy button and dispenser cost rounding (#23, #6).
-- Fixed DEX divisibility, duplicate DOGEpay, MPMA divisibility and lost descriptions on lock.
-- Fixed dispenser close, stale block data, Verify decoding, URI dialogs and broadcast error messages.
+- Made the USD value beside DOGE amounts display-only so typed DOGE prices are kept exactly (#6).
+- Removed the unmaintained dispenser price oracle.
+- Fixed DEX divisibility, duplicate DOGEpay, MPMA divisibility, and lost descriptions on lock.
+- Fixed dispenser close, stale block data, Verify decoding, URI dialogs, and broadcast error messages.
 - Added a check that the wallet seed derives an address before it can send or sign (#22).
-- Fixed the Exchange table paging and the transaction detail fallback.
-- macOS build is a notarized universal app for Apple Silicon and Intel.
-- Windows builds are unsigned with published SHA-256 checksums and also install on Windows on ARM.
+- Fixed Exchange table paging and the transaction detail fallback.
+- Added an automated release check for unit tests, signing compatibility, pages, transaction composition, release files, and offline Dogecoin policy checks.
+- Added reproducible release tooling and a notarized universal macOS build for Apple Silicon and Intel.
+- Added unsigned Windows builds with published SHA-256 checksums and Windows on ARM installation support.
 - Dropped the linux32 build because NW.js no longer ships it.
 
 Version 0.9.34 - August 30th, 2024
