@@ -29,11 +29,23 @@ function generateTransaction(callback=null, broadcast=false){
         network   = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
         asset     = (vals.name!='') ? vals.name : false,
         fee_sat   = getSatoshis(vals['fee-amount']),
-        divisible = (DW.ASSET_INFO.divisible) ? true : false,
-        description = (typeof DW.ASSET_INFO.description === 'undefined') ? '' : DW.ASSET_INFO.description,
         command   = (broadcast) ? 'cpIssuance' : 'createIssuance';
-    if(asset)
-        eval(command)(network, vals.source, asset, 0, divisible, { lock: true, value: description }, null, fee_sat, false, callback);
+    if(!asset)
+        return;
+    getAssetInfo(asset, function(info){
+        if(typeof info.divisible !== 'boolean'){
+            assetInfoError();
+            return;
+        }
+        var description = (typeof info.description === 'undefined') ? '' : info.description;
+        eval(command)(network, vals.source, asset, 0, info.divisible, { lock: true, value: description }, null, fee_sat, false, callback);
+    }, true, assetInfoError);
+
+    function assetInfoError(){
+        dialogMessage('<i class="fa fa-lg fa-fw fa-exclamation-circle"></i> Error', 'Unable to retrieve current token information for ' + escapeHtml(asset) + '. Please try again.', true);
+        if(typeof callback === 'function')
+            callback(false);
+    }
 }
 
 $(document).ready(function(){
@@ -113,14 +125,14 @@ $(document).ready(function(){
                 if(tx){
                     dialogClose('dialog-lock-supply');
                     dialogMessage('<i class="fa fa-lg fa-lock"></i> Lock Token Supply Successful', '<center>Your transaction has been broadcast to the network and the token supply should be locked shortly.' +
-                                  '<br/><br/><a class="btn btn-success" href="' + DW.EXPLORER_API +'/tx/' + tx + '" target="_blank">View Transaction</a></center>');
+                                  '<br/><br/><a class="btn btn-success" href="' + escapeHtmlAttribute(safeExplorerUrl('tx', tx)) + '" target="_blank">View Transaction</a></center>');
                 }
             }
             // Confirm the action with the user
             var title = '<i class="fa fa-lg fa-fw fa-exchange"></i> Confirm Lock Supply?',
                 description = (typeof DW.ASSET_INFO.description === 'undefined') ? '' : DW.ASSET_INFO.description,
                 escapedDescription = $('<div>').text(description).html(),
-                msg = getConfirmationMessage('<center>Lock token supply of <b>' + vals.name + '</b>?<br/><br/>Preserve description:<br/><code>' + escapedDescription + '</code></center>', vals);
+                msg = getConfirmationMessage('<center>Lock token supply of <b>' + escapeHtml(vals.name) + '</b>?<br/><br/>Preserve description:<br/><code>' + escapedDescription + '</code></center>', vals);
             dialogConfirm(title, msg, false, true, function(){ generateTransaction(doneCb, true); });
         }
     })

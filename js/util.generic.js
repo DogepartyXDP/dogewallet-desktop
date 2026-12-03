@@ -38,6 +38,29 @@ function randomIntFromInterval(min, max) {
   return Math.floor(Math.random() * (max - min + 1) + min);
 }
 
+function generateNumericAssetName(randomSource) {
+  var minimum = 95428956661682177n,
+      words = new Uint32Array(2),
+      value,
+      source = randomSource || window.crypto;
+  do {
+    source.getRandomValues(words);
+    value = (BigInt(words[0]) << 32n) | BigInt(words[1]);
+  } while (value < minimum);
+  return 'A' + value.toString();
+}
+
+function isValidNumericAssetName(name) {
+  if (!/^A[1-9]\d*$/.test(String(name)))
+    return false;
+  try {
+    var value = BigInt(String(name).slice(1));
+    return value >= 95428956661682177n && value <= 18446744073709551615n;
+  } catch (_) {
+    return false;
+  }
+}
+
 function selectText(element) {
   var doc = document
     , text = doc.getElementById(element)
@@ -273,6 +296,75 @@ function isValidURL(str) {
   } else {
     return true;
   }
+}
+
+// Escape untrusted text before inserting it into wallet-authored HTML.
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Attribute values need the same escaping plus the HTML5 grave-accent edge case.
+function escapeHtmlAttribute(value) {
+  return escapeHtml(value).replace(/`/g, '&#96;');
+}
+
+// Remote links and media are restricted to network URL schemes that cannot run script.
+function safeHttpUrl(value) {
+  try {
+    var url = new URL(String(value == null ? '' : value));
+    if (url.protocol === 'http:' || url.protocol === 'https:')
+      return url.href;
+  } catch (_) {}
+  return '';
+}
+
+function safeExplorerUrl(path, value) {
+  var base = String(DW.EXPLORER_API || '').replace(/\/+$/, ''),
+      suffix = '/' + String(path || '').replace(/^\/+|\/+$/g, '');
+  if (value !== undefined)
+    suffix += '/' + encodeURIComponent(String(value));
+  return safeHttpUrl(base + suffix);
+}
+
+function setSafeExternalLink(target, url, label) {
+  var el = $(target), safe = safeHttpUrl(url);
+  el.empty();
+  if (safe)
+    el.append($('<a>').attr({ href: safe, target: '_blank' }).text(String(label == null ? url : label)));
+  else
+    el.text(String(label == null ? url : label));
+  return safe;
+}
+
+function setAssetDisplay(target, label, iconAsset) {
+  var el = $(target), iconUrl = safeExplorerUrl('icon', String(iconAsset) + '.png');
+  el.empty();
+  if (iconUrl)
+    el.append($('<img>').attr({ src: iconUrl, class: 'asset-icon-sm pull-left' }));
+  el.append(document.createTextNode(String(label == null ? '' : label)));
+}
+
+function setQuantityAssetDisplay(target, quantity, asset) {
+  var el = $(target).empty(), iconUrl = safeExplorerUrl('icon', String(asset) + '.png');
+  el.append(document.createTextNode(String(quantity) + '\u00a0'));
+  if (iconUrl)
+    el.append($('<img>').attr({ src: iconUrl, class: 'asset-icon-sm pull-left' }));
+  el.append(document.createTextNode(String(asset)));
+}
+
+function setLivestamp(target, timestamp, suffix) {
+  var value = Number(timestamp), el = $(target).empty();
+  if (!isFinite(value))
+    return el.text('');
+  el.append($('<span>').attr('data-livestamp', value).addClass('nowrap'));
+  if (suffix)
+    el.append(document.createTextNode(String(suffix)));
+  return el;
 }
 
 function get_duration(interval) {

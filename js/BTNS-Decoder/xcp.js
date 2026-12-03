@@ -116,14 +116,14 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
                 o.source      = source;
                 o.destination = dest;
                 o.asset       = getAssetName(msg.substring(0,16));
-                o.quantity    = parseInt(msg.substring(16,32), 16);
+                o.quantity    = uint64HexToString(msg.substring(16,32));
             }
             // Enhanced Send (includes memos)
             if(type==2){
                 o.type        = 'send';
                 o.source      = source;
                 o.asset       = getAssetName(msg.substring(0,16));
-                o.quantity    = parseInt(msg.substring(16,32), 16);
+                o.quantity    = uint64HexToString(msg.substring(16,32));
                 o.destination = hex2address(msg.substring(32,74));
                 o.memo        = hex2ascii(msg.substring(74));
             }
@@ -140,9 +140,9 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
                 o.type          = 'order';
                 o.source        = source;
                 o.give_asset    = getAssetName(msg.substring(0,16));
-                o.give_quantity = parseInt(msg.substring(16,32), 16);
+                o.give_quantity = uint64HexToString(msg.substring(16,32));
                 o.get_asset     = getAssetName(msg.substring(32,48));
-                o.get_quantity  = parseInt(msg.substring(48,64), 16);
+                o.get_quantity  = uint64HexToString(msg.substring(48,64));
                 o.expiration    = parseInt(msg.substring(64,68), 16);
             }
             // BTCPay
@@ -159,9 +159,9 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
                 o.type            = 'dispenser';
                 o.source          = source;
                 o.asset           = getAssetName(msg.substring(0,16));
-                o.give_quantity   = parseInt(msg.substring(16,32), 16);
-                o.escrow_quantity = parseInt(msg.substring(32,48), 16);
-                o.mainchainrate   = parseInt(msg.substring(48,64), 16);
+                o.give_quantity   = uint64HexToString(msg.substring(16,32));
+                o.escrow_quantity = uint64HexToString(msg.substring(32,48));
+                o.mainchainrate   = uint64HexToString(msg.substring(48,64));
                 o.status          = parseInt(msg.substring(64,66), 16);
                 var addr          = msg.substring(66);
                 o.address         = (addr.length) ? hex2address(addr) : source;
@@ -171,7 +171,7 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
                 o.type                 = 'issuance';
                 o.source               = source;
                 o.asset                = getAssetName(msg.substring(0,16));
-                o.quantity             = parseInt(msg.substring(16,32), 16);
+                o.quantity             = uint64HexToString(msg.substring(16,32));
                 o.divisible            = parseInt(msg.substring(32,34), 16);
                 o.transfer_destination = (dest!='') ? dest : null;
                 // OLD Format - Callback data removed in block 753500
@@ -190,7 +190,7 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
                 o.type                 = 'issuance';
                 o.source               = source;
                 o.asset                = getAssetName(msg.substring(0,16));
-                o.quantity             = parseInt(msg.substring(16,32), 16);
+                o.quantity             = uint64HexToString(msg.substring(16,32));
                 o.divisible            = parseInt(msg.substring(32,34), 16);
                 o.transfer_destination = (dest!='') ? dest : null;
                 // NEW Format - LOCK and RESET added in block 753500
@@ -208,7 +208,7 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
                 o.type         = 'broadcast';
                 o.source       = source;
                 o.timestamp    = parseInt(msg.substring(0,8), 16);
-                o.value        = parseInt(msg.substring(8,24), 16);
+                o.value        = float64HexToNumber(msg.substring(8,24));
                 o.fee_fraction = parseInt(msg.substring(24,32), 16);
                 // Most broadcasts begin with length bytes, tho not all
                 // assume first byte is length byte if it matches length
@@ -222,7 +222,7 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
             if(type==50){
                 o.type              = 'dividend';
                 o.source            = source;
-                o.quantity_per_unit = parseInt(msg.substring(0,16), 16);
+                o.quantity_per_unit = uint64HexToString(msg.substring(0,16));
                 o.asset             = getAssetName(msg.substring(16,32));
                 o.dividend_asset    = getAssetName(msg.substring(32,48));
             }
@@ -239,6 +239,21 @@ function decodeXCPTransaction(network=null, tx=null, callback=null){
     }
 }
 
+function uint64HexToString(hex){
+    if(!/^[0-9a-fA-F]{16}$/.test(hex))
+        throw new Error('Invalid uint64 protocol field.');
+    return BigInt('0x' + hex).toString(10);
+}
+
+function float64HexToNumber(hex){
+    if(!/^[0-9a-fA-F]{16}$/.test(hex))
+        throw new Error('Invalid float64 protocol field.');
+    var bytes = new Uint8Array(8);
+    for(var index = 0; index < bytes.length; index++)
+        bytes[index] = parseInt(hex.substring(index * 2, (index * 2) + 2), 16);
+    return new DataView(bytes.buffer).getFloat64(0, false);
+}
+
 // Determine if Transaction data has CP/DP prefix indicating it is a CP tx
 function isXCPTransaction(hex){
     var found = false; 
@@ -253,24 +268,21 @@ function isXCPTransaction(hex){
 // Get asset name from HEX
 function getAssetName(hex){
     // Assume ID is asset
-    var id = parseInt(hex, 16);
-    if(id == 0) return 'BTC';
-    if(id == 1) return 'XCP';
+    var id = BigInt('0x' + hex);
+    if(id == 0n) return 'BTC';
+    if(id == 1n) return 'XCP';
     // Asset is numeric or subasset, return numeric name
-    if(id >= 95428956661682177)
-        return 'A' + BigInt('0x'+hex).toString(10);
-    // a few very long asset names, would need big
-    if(id > 9007199254740991) 
-        return 'max int error';
+    if(id >= 95428956661682177n)
+        return 'A' + id.toString(10);
     let b26_digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; 
     let n = id;
     let name = '';
     do {
-        let mod = n % 26;
-         name = b26_digits[mod] + name;
+        let mod = n % 26n;
+         name = b26_digits[Number(mod)] + name;
          n -= mod;
-         n /= 26;
-    } while (n > 0);
+         n /= 26n;
+    } while (n > 0n);
     return name;
 }
 

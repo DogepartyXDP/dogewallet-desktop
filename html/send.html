@@ -53,7 +53,7 @@ function generateTransaction(callback=null, broadcast=false){
     var vals    = array2Object($('#send-form').serializeArray()),
         network = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
         amt_sat = getSatoshis(vals.amount),
-        asset   = (vals.name!='') ? vals.name : 'A' + Math.floor(Math.random() * 9999999999999999999);
+        asset   = (vals.name!='') ? vals.name : generateNumericAssetName(),
         fee_sat = getSatoshis(vals['fee-amount']),
         is_data = (vals['memo-type']=='data') ? true : false,
         command = (broadcast) ? 'cpSend' : 'createSend';
@@ -90,9 +90,11 @@ function generateTransaction(callback=null, broadcast=false){
                 return;
             }
             try {
-                quantity = DogeWalletTransactionHelpers.mpmaQuantityToProtocol(quantity, assetInfo.divisible);
+                quantity = DogeWalletTransactionHelpers.mpmaQuantityToSafeInteger(quantity, assetInfo.divisible);
             } catch(e) {
                 quantitiesValid = false;
+                $('#send-list').closest('.form-group').addClass('has-error has-danger');
+                dialogMessage('<i class="fa fa-lg fa-fw fa-exclamation-circle"></i> Error(s)', 'Invalid quantity for ' + asset + ': ' + e.message);
                 return;
             }
             destinations.push(address);
@@ -264,14 +266,14 @@ $(document).ready(function(){
                 if(tx){
                     dialogClose('dialog-send');
                     dialogMessage('<i class="fa fa-lg fa-send"></i> Send Successful', '<center>Your send has been broadcast to the network and should complete shortly.' +
-                                  '<br/><br/><a class="btn btn-success" href="' + DW.EXPLORER_API +'/tx/' + tx + '" target="_blank">View Transaction</a></center>');
+                                  '<br/><br/><a class="btn btn-success" href="' + escapeHtmlAttribute(safeExplorerUrl('tx', tx)) + '" target="_blank">View Transaction</a></center>');
                 }
             }
             // Handle processing a single send
             if(type=='single'){
                 // Confirm the action with the user
-                var title = '<img src="' + DW.EXPLORER_API + '/icon/' + DW.ASSET_INFO.asset + '.png" class="fw-icon-20 margin-right-5"> Confirm ' + vals.name + ' Send?';
-                    msg   = '<center>Send <b>' + vals.amount + ' ' + vals.name + '</b><br/>to <b>' + vals.destination + '</b></center>';
+                var title = '<img src="' + escapeHtmlAttribute(safeExplorerUrl('icon', String(DW.ASSET_INFO.asset) + '.png')) + '" class="fw-icon-20 margin-right-5"> Confirm ' + escapeHtml(vals.name) + ' Send?',
+                    msg   = '<center>Send <b>' + escapeHtml(vals.amount) + ' ' + escapeHtml(vals.name) + '</b><br/>to <b>' + escapeHtml(vals.destination) + '</b></center>';
 
             }
             // Handle processing multiple sends (MPMA)

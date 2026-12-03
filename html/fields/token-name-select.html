@@ -26,10 +26,11 @@ $(document).ready(function(){
         el       = $('#token-name-select');
     // Force "DOGE" to be the only option for burning
     if(type=='burn'){
-        html += '<option data-content="<img src=\'' + DW.EXPLORER_API + '/icon/DOGE.png\' class=\'fw-icon-20 margin-right-5\'>DOGE">DOGE</option>';
+        html += '<option data-content="<img src=\'' + escapeHtmlAttribute(safeExplorerUrl('icon', 'DOGE.png')) + '\' class=\'fw-icon-20 margin-right-5\'>DOGE">DOGE</option>';
     } else if(type=='dispenser-buy'){
         var o = DW.DIALOG_DATA;
-        html += '<option data-content="<img src=\'' + DW.EXPLORER_API + '/icon/' + o.asset + '.png\' class=\'fw-icon-20 margin-right-5\'>' + o.name +'">' + o.name + '</option>';
+        var safeName = escapeHtml(o.name), iconUrl = safeExplorerUrl('icon', String(o.asset) + '.png');
+        html += '<option data-content="<img src=\'' + escapeHtmlAttribute(iconUrl) + '\' class=\'fw-icon-20 margin-right-5\'>' + safeName +'">' + safeName + '</option>';
     } else {
         if(balances && balances.data){
             orderAssetBalances(balances.data).forEach(function(item){
@@ -37,7 +38,8 @@ $(document).ready(function(){
                 if(item.asset=='DOGE' && (type=='destroy'||type=='dispenser'))
                     return;
                 var asset = (item.asset_longname && item.asset_longname!='') ? item.asset_longname : item.asset;
-                html += '<option data-content="<img src=\'' + DW.EXPLORER_API + '/icon/XDP.png\' data-src=\'' + DW.EXPLORER_API + '/icon/' + item.asset + '.png\' class=\'fw-icon-20 margin-right-5 lazy-load\'>' + asset + '">' + asset + '</option>';
+                var safeAsset = escapeHtml(asset), iconUrl = safeExplorerUrl('icon', String(item.asset) + '.png');
+                html += '<option data-content="<img src=\'' + escapeHtmlAttribute(safeExplorerUrl('icon', 'XDP.png')) + '\' data-src=\'' + escapeHtmlAttribute(iconUrl) + '\' class=\'fw-icon-20 margin-right-5 lazy-load\'>' + safeAsset + '">' + safeAsset + '</option>';
             });
         }
 
@@ -104,11 +106,12 @@ $(document).ready(function(){
             updateAvailableQuantity();
         // Callback function to handle saving current asset information
         var cb = function(o){
-            DW.ASSET_INFO = o;
+            // Keep the asset cache an object (an empty token list passes null)
+            DW.ASSET_INFO = o || {};
             doge_info = getAssetPrice('DOGE',true);
             xdp_info  = getAssetPrice('XDP',true);
             // Handle enabling/disabling the fiat field based on if we detect some estimated DOGE value
-            if(o.estimated_value.doge=='0.00000000'){
+            if(!o || !o.estimated_value || typeof o.estimated_value.doge === 'undefined' || o.estimated_value.doge=='0.00000000'){
                 $('#amount-value').prop('disabled',true);
                 $('#escrow-amount-value').prop('disabled',true);
                 $('#give-amount-value').prop('disabled',true);
@@ -133,6 +136,10 @@ $(document).ready(function(){
             $('#memo').val('');
         } else {
             $('#memo').attr('disabled', false);
+            if(!val){
+                cb(null);
+                return;
+            }
             // Get asset info and run callback
             getAssetInfo(val, cb);
         }

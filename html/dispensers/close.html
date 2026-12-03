@@ -154,12 +154,12 @@ $(document).ready(function(){
                 if(tx){
                     dialogClose('dialog-close-dispenser');
                     dialogMessage('<i class="fa fa-lg fa-close"></i> Close Dispenser Successful', '<center>Your dispenser transaction has been sent to the network and should be included to a block shortly.' +
-                                  '<br/><br/><a class="btn btn-success" href="' + DW.EXPLORER_API + '/tx/' + tx + '" target="_blank">View Transaction</a></center>');
+                                  '<br/><br/><a class="btn btn-success" href="' + escapeHtmlAttribute(safeExplorerUrl('tx', tx)) + '" target="_blank">View Transaction</a></center>');
                 }
             }
             // Confirm the action with the user
             var title = '<i class="fa fa-lg fa-fw fa-fire"></i> Confirm Close Dispenser?',
-                msg   = getConfirmationMessage('<center>Are you sure you want to close this ' + vals.asset + ' dispenser?</center>', vals);
+                msg   = getConfirmationMessage('<center>Are you sure you want to close this ' + escapeHtml(vals.asset) + ' dispenser?</center>', vals);
             dialogConfirm(title, msg, false, true, function(){ generateTransaction(doneCb, true); });
         }
     });

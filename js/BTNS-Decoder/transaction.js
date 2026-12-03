@@ -227,24 +227,21 @@ function hex2Dec(s){
 // Get asset name from HEX
 function getAssetName(hex){
     // Assume ID is asset
-    var id = parseInt(hex, 16);
-    if(id == 0) return 'BTC';
-    if(id == 1) return 'XCP';
+    var id = BigInt('0x' + hex);
+    if(id == 0n) return 'BTC';
+    if(id == 1n) return 'XCP';
     // Asset is numeric or subasset, return numeric name
-    if(id >= 95428956661682177)
-        return 'A' + BigInt('0x'+hex).toString(10);
-    // a few very long asset names, would need big
-    if(id > 9007199254740991) 
-        return 'max int error';
+    if(id >= 95428956661682177n)
+        return 'A' + id.toString(10);
     let b26_digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; 
     let n = id;
     let name = '';
     do {
-        let mod = n % 26;
-         name = b26_digits[mod] + name;
+        let mod = n % 26n;
+         name = b26_digits[Number(mod)] + name;
          n -= mod;
-         n /= 26;
-    } while (n > 0);
+         n /= 26n;
+    } while (n > 0n);
     return name;
 }
 

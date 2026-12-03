@@ -129,11 +129,11 @@ $(document).ready(function(){
                 formatB = (DW.ASSET_DIVISIBLE[assetB]) ? '0,0.00000000' : '0,0',
                 amountA = (data.type=='buy') ? numeral(data.get_amount).format(formatA) : numeral(data.give_amount).format(formatA),
                 amountB = (data.type=='buy') ? numeral(data.give_amount).format(formatB) : numeral(data.get_amount).format(formatB);
-            $('#infoA').html(amountA + '<br>' + assetA);
-            $('#infoB').html(amountB + '<br>' + assetB);
-            $('#assetA-icon').attr('src', DW.EXPLORER_API + '/icon/' + assetA + '.png');
-            $('#assetB-icon').attr('src', DW.EXPLORER_API + '/icon/' + assetB + '.png');
-            $('.order-type').html(data.type.charAt(0).toUpperCase() + data.type.slice(1));
+            $('#infoA').empty().text(amountA).append('<br>').append(document.createTextNode(String(assetA)));
+            $('#infoB').empty().text(amountB).append('<br>').append(document.createTextNode(String(assetB)));
+            $('#assetA-icon').attr('src', safeExplorerUrl('icon', String(assetA) + '.png'));
+            $('#assetB-icon').attr('src', safeExplorerUrl('icon', String(assetB) + '.png'));
+            $('.order-type').text(data.type.charAt(0).toUpperCase() + data.type.slice(1));
             // Display additional options for auto-signing the DOGEpay transaction
             if(data.give_asset=='DOGE')
                 $('#dogepay').show();
@@ -209,7 +209,7 @@ $(document).ready(function(){
                 if(tx){
                     dialogClose('dialog-create-order');
                     dialogMessage('<i class="fa fa-lg fa-check"></i> Order Creation Successful', '<center>Your order has been broadcast to the network and should be placed shortly.' +
-                                  '<br/><br/><a class="btn btn-success" href="' + DW.EXPLORER_API + '/tx/' + tx + '" target="_blank">View Transaction</a></center>');
+                                  '<br/><br/><a class="btn btn-success" href="' + escapeHtmlAttribute(safeExplorerUrl('tx', tx)) + '" target="_blank">View Transaction</a></center>');
                     // Add transaction to DOGEpay monitoring list
                     if(vals.give_asset=='DOGE'){
                         if(!DW.DOGEPAY_ORDERS[network])

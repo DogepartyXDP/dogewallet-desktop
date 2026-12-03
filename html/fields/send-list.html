@@ -147,6 +147,7 @@ $(document).ready(function(){
                     return;
                 try {
                     row.quantity = DogeWalletTransactionHelpers.normalizeMpmaQuantity(row.quantity, info.divisible);
+                    DogeWalletTransactionHelpers.mpmaQuantityToSafeInteger(row.quantity, info.divisible);
                 } catch(e) {
                     errors.push('Invalid quantity on line ' + row.line + ': ' + e.message);
                     return;

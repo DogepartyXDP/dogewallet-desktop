@@ -19,7 +19,12 @@
 // Function to calculate and set fiat value based on asset amount
 function updateSendValue(amt){
     if(! $('#amount-value').prop('disabled')){
-        var val = (DW.ASSET_INFO.estimated_value.doge *  numeral(amt).value()) * doge_info.price_usd;
+        var estimate = (DW.ASSET_INFO && DW.ASSET_INFO.estimated_value) ? DW.ASSET_INFO.estimated_value.doge : null;
+        if(estimate===null || typeof estimate === 'undefined'){
+            $('#amount-value').val('');
+            return;
+        }
+        var val = (estimate * numeral(amt).value()) * doge_info.price_usd;
         if(!isFinite(val))
             val = 0;
         $('#amount-value').val(numeral(val).format('0,0.00'));
@@ -28,7 +33,12 @@ function updateSendValue(amt){
 
 // Function to calculate and display asset amount based on fiat value
 function updateSendAmount(val){
-    var amt = ((numeral(val).value() / doge_info.price_usd) / DW.ASSET_INFO.estimated_value.doge),
+    var estimate = (DW.ASSET_INFO && DW.ASSET_INFO.estimated_value) ? DW.ASSET_INFO.estimated_value.doge : null;
+    if(estimate===null || typeof estimate === 'undefined'){
+        $('#amount').val('');
+        return;
+    }
+    var amt = ((numeral(val).value() / doge_info.price_usd) / estimate),
         fmt = (DW.ASSET_INFO.divisible) ? '0,0.00000000' : '0,0',
         val = $('#available').val();
     // If we have an available amount field, rely on that to determine proper format

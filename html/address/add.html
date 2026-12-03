@@ -178,7 +178,7 @@ $(document).ready(function(){
                     addNewWalletAddress(network, type);
                 // Display status message to users
                 dialogClose('dialog-add-new-address');
-                dialogMessage('<i class="fa fa-lg fa-fw fa-info-circle"></i> New Addresses Added',  vals.addressCount + ' new addresses have been added to your wallet.');
+                dialogMessage('<i class="fa fa-lg fa-fw fa-info-circle"></i> New Addresses Added', escapeHtml(vals.addressCount) + ' new addresses have been added to your wallet.');
             }
         }
     });

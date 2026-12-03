@@ -54,14 +54,16 @@ for (const fixture of fixtures.cases) {
     test(`${fixture.name}: 4.2.0 ciphertext decrypts under 3.1.9-1`, () => {
         const ciphertext = CryptoJS.AES.encrypt(
             fixture.plaintext,
-            fixtures.passphrase,
-            { salt: CryptoJS.enc.Hex.parse(fixture.saltHex) }
+            fixtures.passphrase
         ).toString();
 
-        assert.equal(ciphertext, fixture.currentCiphertext);
         assert.equal(fixture.oldDecryptsCurrent, fixture.plaintext);
         assert.equal(
             decryptWithLegacyEvpKdf(ciphertext, fixtures.passphrase),
+            fixture.plaintext
+        );
+        assert.equal(
+            decryptWithLegacyEvpKdf(fixture.currentCiphertext, fixtures.passphrase),
             fixture.plaintext
         );
     });

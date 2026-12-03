@@ -12,6 +12,10 @@
     "url": "https://github.com/DogepartyXDP/dogewallet-desktop.git"
   },
   "single-instance": true,
+  "scripts": {
+    "test": "node --test tests/*.test.*",
+    "release-check": "node release-check/run.mjs"
+  },
   "window": {
     "title": "DogeWallet",
     "icon": "images/dogewallet-icon-180.png",
@@ -41,6 +45,11 @@
     "moment": "2.31.0",
     "numeraljs": "1.5.6",
     "tiny-secp256k1": "2.2.5"
+  },
+  "devDependencies": {
+    "bitcore-lib": "10.10.7",
+    "pe-library": "1.0.1",
+    "resedit": "2.0.3"
   },
   "overrides": {
     "moment-timezone": "0.5.48"

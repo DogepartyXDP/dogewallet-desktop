@@ -84,7 +84,7 @@ $(document).ready(function(){
                 if(tx){
                     dialogClose('dialog-close-dispenser');
                     dialogMessage('<i class="fa fa-lg fa-ban"></i> Close Dispenser Successful', '<center>Your dispenser transaction has been sent to the network and should be included to a block shortly.' +
-                                  '<br/><br/><a class="btn btn-success" href="' + DW.XCHAIN_API + '/tx/' + tx + '" target="_blank">View Transaction</a></center>');
+                                  '<br/><br/><a class="btn btn-success" href="' + escapeHtmlAttribute(safeHttpUrl(String(DW.XCHAIN_API).replace(/\/+$/, '') + '/tx/' + encodeURIComponent(String(tx)))) + '" target="_blank">View Transaction</a></center>');
                 }
             }
             var network  = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',

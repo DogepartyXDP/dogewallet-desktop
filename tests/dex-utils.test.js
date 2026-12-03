@@ -11,6 +11,12 @@ test('divisible integer-looking amounts are scaled to protocol units', function(
     assert.equal(dex.toProtocolQuantity('2', false), 2);
 });
 
+test('protocol quantities reject values beyond exact integer precision', function(){
+    assert.equal(dex.toProtocolQuantity('90071992.54740991', true), Number.MAX_SAFE_INTEGER);
+    assert.equal(Number.isNaN(dex.toProtocolQuantity('90071992.54740992', true)), true);
+    assert.equal(Number.isNaN(dex.toProtocolQuantity('9007199254740992', false)), true);
+});
+
 test('asset divisibility is cached under requested and canonical names', function(){
     const cache = {};
     assert.equal(dex.cacheAssetDivisibility(cache, 'PARENT.CHILD', {

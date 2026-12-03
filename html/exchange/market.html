@@ -480,7 +480,7 @@ $(document).ready(function(){
     DW.ASSET_DIVISIBLE = {};
     // Load preferred market chart
     var chart = ls.getItem('marketChart') || 'candlestick';
-    $('#market-chart-container').load('html/exchange/charts/' + chart + '.html');
+    $('#market-chart-container').load('html/exchange/charts/' + chart + '.html', drawLoadedMarketChart);
 
     // Load Market depth chart
     $('#market-depth-container').load('html/exchange/charts/market-depth.html');
@@ -663,15 +663,15 @@ $(document).ready(function(){
             // Verify that the amount is valid (divisible/integer)
             if(typeof DW.ASSET_DIVISIBLE[asset1] !== 'boolean'){
                 errors.push('Asset divisibility is still loading. Please try again.');
-            } else if(!DW.ASSET_DIVISIBLE[asset1] && isNaN(DogeWalletDex.toProtocolQuantity(vals[id + '-amount'], false))){
-                errors.push('Your ' + id + ' amount must be an integer!');
+            } else if(isNaN(DogeWalletDex.toProtocolQuantity(vals[id + '-amount'], DW.ASSET_DIVISIBLE[asset1]))){
+                errors.push('Your ' + id + ' amount is not an exact supported protocol quantity!');
                 $('#' + id + '-amount').closest('.form-group').addClass('has-error has-danger');
             }
             // Verify that the price and total are valid (divisible/integer)
             if(typeof DW.ASSET_DIVISIBLE[asset2] !== 'boolean'){
                 errors.push('Asset divisibility is still loading. Please try again.');
-            } else if(!DW.ASSET_DIVISIBLE[asset2] && isNaN(DogeWalletDex.toProtocolQuantity(vals[id + '-total'], false))){
-                errors.push('Your ' + id + ' total must be an integer!');
+            } else if(isNaN(DogeWalletDex.toProtocolQuantity(vals[id + '-total'], DW.ASSET_DIVISIBLE[asset2]))){
+                errors.push('Your ' + id + ' total is not an exact supported protocol quantity!');
                 $('#' + id + '-total').closest('.form-group').addClass('has-error has-danger');
             }
             // Verify that the buy total is less than the balance

@@ -30,6 +30,13 @@
         return protocolQuantity.replace(/^0+(?=\d)/, '');
     }
 
+    function mpmaQuantityToSafeInteger(quantity, divisible){
+        var protocolQuantity = Number(mpmaQuantityToProtocol(quantity, divisible));
+        if(!Number.isSafeInteger(protocolQuantity))
+            throw new Error('Quantity is too large.');
+        return protocolQuantity;
+    }
+
     function createLatestRequestGuard(){
         var latest = 0;
         return {
@@ -58,6 +65,7 @@
     return {
         normalizeMpmaQuantity: normalizeMpmaQuantity,
         mpmaQuantityToProtocol: mpmaQuantityToProtocol,
+        mpmaQuantityToSafeInteger: mpmaQuantityToSafeInteger,
         createLatestRequestGuard: createLatestRequestGuard,
         getIssuanceMetadata: getIssuanceMetadata
     };

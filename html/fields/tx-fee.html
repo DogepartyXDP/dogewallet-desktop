@@ -25,32 +25,48 @@
 
 
 <script>
-lastFeePriority = null;
+var lastFeePriority = null,
+    lastFeeInfo = null,
+    minersFeeNotice = '';
 
 // Handle calculating the miners fee and updating the displayed amount
 function updateMinersFee(){
     var val  = $('#fee-priority').val(),
-        size = $('#tx-size').val(),
+        size = Number($('#tx-size').val()),
         el   = $('#fee-amount'),
         amt  = el.val(),
-        o    = DW.NETWORK_INFO.fee_info,
-        fee  = o.optimal,
+        o    = (DW.NETWORK_INFO) ? DW.NETWORK_INFO.fee_info : null,
+        minimum = Number(DW.MINIMUM_TX_FEE) || Number(DW.MINIMUM_TX_FEE_DEFAULT) || 1000000,
+        validFeeInfo = o && isFinite(Number(o.optimal)) && Number(o.optimal) > 0 && isFinite(Number(o.low_priority)) && Number(o.low_priority) > 0;
+    if(validFeeInfo){
+        lastFeeInfo = { optimal: Number(o.optimal), low_priority: Number(o.low_priority) };
+        minersFeeNotice = '';
+    } else if(lastFeeInfo){
+        o = lastFeeInfo;
+        minersFeeNotice = 'Network fee data is unavailable. Using the last known fee rate.';
+    } else {
+        o = { optimal: minimum, low_priority: minimum };
+        minersFeeNotice = 'Network fee data is unavailable. Using the configured minimum transaction fee.';
+    }
+    var fee  = Number(o.optimal),
+        low  = Number(o.low_priority),
         cost = fee; // default to high priority
     if(val=='Low')
-        fee = o.low_priority;
+        fee = low;
     if(val=='Medium')
-        fee = ((o.low_priority + o.optimal) / 2); // Medium fee is between high and low
+        fee = (isFinite(low) && isFinite(fee)) ? ((low + fee) / 2) : NaN; // Medium fee is between high and low
     // Default size to 1000 if tx is under 1000 bytes
-    if(size < 1000)
+    if(!isFinite(size) || size < 1000)
         size = 1000;
     // Handle calculating transaction cost
-    cost = numeral(((fee / 1000) * size) * 0.00000001).format('0.00000000');
+    if(isFinite(fee))
+        cost = numeral(((fee / 1000) * size) * 0.00000001).format('0.00000000');
     // Set fee to minimum if user selects Custom, otherwise leave custom fee untouched
     if(val=='Custom'){
         if(lastFeePriority!=val)
-            cost = numeral(DW.MINIMUM_TX_FEE * 0.00000001).format('0.00000000');
+            cost = numeral(minimum * 0.00000001).format('0.00000000');
         else
-            cost = amt
+            cost = amt || numeral(minimum * 0.00000001).format('0.00000000');
     }
     // Store last fee priority
     lastFeePriority = val;
@@ -65,17 +81,22 @@ function displayMinersFeeInfo(){
     var html = '',
         size = $('#tx-size').val(),
         fee  = $('#fee-amount').val(),
-        rate = numeral((fee * 100000000) / size).format('0,0.0');
+        numericSize = Number(size),
+        numericFee = Number(String(fee).replace(/,/g,'')),
+        rate = (isFinite(numericFee) && isFinite(numericSize) && numericSize > 0) ? numeral((numericFee * 100000000) / numericSize).format('0,0.0') : '',
+        displaySize = (isFinite(numericSize) && numericSize > 0) ? size : '';
     // Display the Transaction Size
     html += '<div class="input-group pull-left" id="fee-size-wrapper" style="width:120px;">' +
                 '<div class="input-group-addon" id="">Size</div>' +
-                '<input type="text" class="form-control" name="fee-size"  id="fee-size" placeholder="100" readonly value="' + size + '">' +
+                '<input type="text" class="form-control" name="fee-size"  id="fee-size" placeholder="100" readonly value="' + displaySize + '">' +
             '</div>';
     // Display the Transaction Fee
     html += '<div class="input-group pull-left" id="fee-sats-wrapper" style="width:160px;margin-left: 15px">' +
                 '<input type="text" class="form-control" name="fee-sats"  id="fee-sats" placeholder="100" readonly value="' + rate + '">' +
                 '<div class="input-group-addon" id="">sat/vB</div>' +
             '</div>';
+    if(minersFeeNotice)
+        html += '<div class="alert alert-warning clear-both margin-top-10">' + minersFeeNotice + '</div>';
     $('#transaction-status').removeClass('red green').html(html);
 }
 
@@ -88,8 +109,10 @@ $(document).ready(function(){
 
     // Function to calculate and set miners fee fiat value based on miners fee amount
     var updateTxFeeValue = function(amt){
-        var val = numeral(amt).value() * doge_info.price_usd;
-        $('#fee-value').val(numeral(val).format('0,0.00'));
+        var fee = numeral(amt).value(),
+            price = doge_info && Number(doge_info.price_usd),
+            val = fee * price;
+        $('#fee-value').val(isFinite(fee) && isFinite(price) && isFinite(val) ? numeral(val).format('0,0.00') : '');
     }
 
     // On the 'Send Funds' form, resize the fee fields a bit since less space is available

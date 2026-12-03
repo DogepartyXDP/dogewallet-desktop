@@ -111,6 +111,7 @@ DW.DOGEPAY_INFLIGHT = {}; // Active automatic payments, keyed by network and ord
 // Define cache for asset information
 // We cache the data in order to reduce duplicate API calls as much as possible
 DW.ASSET_INFO  = {};
+DW.ASSET_INFO_REQUESTS = {};
 DW.TRANSACTION_SIZE_GUARD = DogeWalletTransactionHelpers.createLatestRequestGuard();
 // Example of cached asset data
 // DW.ASSET_INFO['DOGE'] = {
@@ -703,6 +704,7 @@ function setWalletNetwork(network, load=false){
     DW.EXCHANGE_MARKETS = {};
     DW.DISPENSERS       = {};
     DW.ASSET_INFO       = {};
+    DW.ASSET_INFO_REQUESTS = {};
     DW.REPUTATION_INFO  = {};
     // Update the explorer API url
     setExplorerAPI(network);
@@ -824,14 +826,17 @@ function updateWalletOptions(){
     // Handle updating footer info
     var net   = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
         last  = ls.getItem('networkInfoLastUpdated') || '',
-        block = (DW.NETWORK_INFO.network_info) ? DW.NETWORK_INFO.network_info[net].block_height : 'NA';
+        block = (DW.NETWORK_INFO.network_info && DW.NETWORK_INFO.network_info[net] && typeof DW.NETWORK_INFO.network_info[net].block_height !== 'undefined') ? Number(DW.NETWORK_INFO.network_info[net].block_height) : NaN,
+        displayBlock = isFinite(block) ? numeral(block).format('0,0') : 'NA';
     if(shouldRefreshNetworkInfo(last, Date.now()))
         last = '';
-    $('.footer-current-block').text('Block ' + numeral(block).format('0,0'));
+    $('.footer-current-block').text('Block ' + displayBlock);
     if(last=='')
         $('.footer-last-updated').text('Last updated NA');
-    else
-        $('.footer-last-updated').html('Last updated <span data-livestamp='  + last.substr(0,last.length-3) + ' class="nowrap"></span>');
+    else {
+        var lastSeconds = Number(last.substr(0,last.length-3));
+        $('.footer-last-updated').empty().append(document.createTextNode('Last updated ')).append($('<span>').attr('data-livestamp', isFinite(lastSeconds) ? lastSeconds : '').addClass('nowrap'));
+    }
     $('.footer-current-price').text('$' + numeral(getAssetPrice('XDP')).format('0,0.00') + ' USD');
     var info = getWalletAddressInfo(DW.WALLET_ADDRESS),
         canAccess = canAccessWalletAddress(DW.WALLET_ADDRESS);
@@ -890,25 +895,53 @@ function getAssetPrice(id, full){
 // We cache the information between blocks to reduce the number of duplicate API calls
 function getAssetInfo(asset, callback, force, errorCallback){
     var net    = (DW.WALLET_NETWORK==2)  ? 'testnet' : 'mainnet',
-        block  = (DW.NETWORK_INFO.network_info) ? DW.NETWORK_INFO.network_info[net].block_height : 1,
+        block  = (DW.NETWORK_INFO.network_info && DW.NETWORK_INFO.network_info[net] && typeof DW.NETWORK_INFO.network_info[net].block_height !== 'undefined') ? DW.NETWORK_INFO.network_info[net].block_height : 1,
         data   = DW.ASSET_INFO[asset] || false,
         last   = (data) ? data.block : 0,
-        update = (block > last || data.init ||force) ? true : false;
-    // Initialize the asset data cache
-    if(!DW.ASSET_INFO[asset])
-        DW.ASSET_INFO[asset] = {}
+        update = (!data || block > last || data.init || force) ? true : false,
+        key    = net + ':' + asset,
+        requests = DW.ASSET_INFO_REQUESTS || (DW.ASSET_INFO_REQUESTS = {});
     if(update){
-        var request = $.getJSON( DW.EXPLORER_API + '/api/asset/' + asset, function( o ){
-            o.block = block;
-            o.collapsed = data.collapsed;
-            DW.ASSET_INFO[asset] = o;
+        var pending = requests[key];
+        if(pending){
             if(typeof callback === 'function')
-                callback(o);
+                pending.callbacks.push(callback);
+            if(typeof errorCallback === 'function')
+                pending.errorCallbacks.push(errorCallback);
+            return pending.request;
+        }
+        pending = {
+            callbacks: (typeof callback === 'function') ? [callback] : [],
+            errorCallbacks: (typeof errorCallback === 'function') ? [errorCallback] : [],
+            request: null
+        };
+        requests[key] = pending;
+        var fail = function(args){
+            if(requests[key] !== pending)
+                return;
+            delete requests[key];
+            delete DW.ASSET_INFO[asset];
+            pending.errorCallbacks.forEach(function(fn){ fn.apply(null, args || []); });
+        };
+        var request = $.getJSON( DW.EXPLORER_API + '/api/asset/' + asset, function( o ){
+            if(!o || o.error){
+                fail([o]);
+                return;
+            }
+            if(requests[key] !== pending)
+                return;
+            o.block = block;
+            o.collapsed = data && data.collapsed;
+            DW.ASSET_INFO[asset] = o;
+            delete requests[key];
+            pending.callbacks.forEach(function(fn){ fn(o); });
         });
-        if(typeof errorCallback === 'function')
-            request.fail(errorCallback);
+        pending.request = request;
+        request.fail(function(){ fail(arguments); });
+        return request;
     } else {
-        callback(data);
+        if(typeof callback === 'function')
+            callback(data);
     }
 }
 
@@ -1086,7 +1119,8 @@ function cleanupDogepay(){
         var arr = [],
             len = (DW.DOGEPAY_QUEUE[network]) ? DW.DOGEPAY_QUEUE[network].length : 0;
         $.each(DW.DOGEPAY_QUEUE[network], function(idx, o){
-            if(DW.NETWORK_INFO.network_info[network].block_height < o.expire_index)
+            var networkInfo = DW.NETWORK_INFO.network_info && DW.NETWORK_INFO.network_info[network];
+            if(!networkInfo || !isFinite(Number(networkInfo.block_height)) || Number(networkInfo.block_height) < o.expire_index)
                 arr.push(o);
         });
         DW.DOGEPAY_QUEUE[network] = arr;
@@ -1187,9 +1221,6 @@ function autoDogepay(network, o){
         b       = ss.getItem('dogepayWallet'),
         c       = false, // Flag to indicate if we should delete wallet after tx
         id      = o.tx0_hash + '_' + o.tx1_hash,
-        fee     = DW.NETWORK_INFO.fee_info.optimal, // Use high priority fee for order matches
-        size    = 350,                              // 1 input is about 300 bytes... (TODO - Get actual tx size via pre-flight check)
-        // fee_sat = getSatoshis(((fee / 1000) * size) * 0.00000001);
         fee_sat = 100000000;
     if(!(a||b) || !DogeWalletDex.claimDogepay(DW.DOGEPAY_INFLIGHT, network, o))
         return;
@@ -1205,7 +1236,7 @@ function autoDogepay(network, o){
         // Only proceed if we have a valid tx hash for the broadcast tx... otherwise leave in queue so we can try again
         if(tx){
             dialogMessage('<i class="fa fa-lg fa-check"></i> DOGEPay Successful', '<center>Your DOGE payment has been broadcast to the network and your order should complete shortly.' +
-                          '<br/><br/><a class="btn btn-success" href="' + DW.EXPLORER_API + '/tx/' + tx + '" target="_blank">View Transaction</a></center>');
+                          '<br/><br/><a class="btn btn-success" href="' + escapeHtmlAttribute(safeExplorerUrl('tx', tx)) + '" target="_blank">View Transaction</a></center>');
             // Remove the order match from the queue and check the queue again after a brief delay
             removeFromDogepayQueue(o.tx0_hash, o.tx1_hash);
             setTimeout(function(){ processDogepayQueue(); },1000);
@@ -1251,14 +1282,7 @@ function updateDOGEBalance(address, callback){
                 if(typeof bal === 'number'){
                     callback(bal)
                 } else {
-                    // Failover #2 - Addrindexrs
-                    getDOGEBalance(address, 'addrindexrs', function(bal){
-                        if(typeof bal === 'number'){
-                            callback(bal)
-                        } else {
-                            callback(0);
-                        }
-                    });
+                    callback(0);
                 }
             });
         }
@@ -1284,18 +1308,9 @@ function getDOGEBalance(address, source, callback){
         $.getJSON(url, function( o ){
             if(typeof o.confirmed_balance === 'number')
                 bal = o.confirmed_balance + o.mempool_balance;
-        }).always(function(){
-            callback(bal);
-        });
-    // Addrindexrs (last resort)
-    } else if(source=='addrindexrs'){
-        var port = (DW.WALLET_NETWORK==2) ? 18096 : 8096,
-            url  = 'http://api1.dogeparty.net:' + port + '/a/' + addr + '/balance';
-        $.get(url, function( o ){
-            if(o && o[0] && typeof parseFloat(o[0].confirmed) === 'number'){
-                o = o[0];
-                bal = parseInt(numeral(parseFloat(o.confirmed) + parseFloat(o.unconfirmed)).multiply(100000000).format('0'));
-            }
+            // Read the current API shape: {"balance":"6.08555208","confirmed":...,"success":1}, in DOGE.
+            else if(o && o.success==1 && isFinite(getSatoshis(o.balance, true)))
+                bal = getSatoshis(o.balance, true);
         }).always(function(){
             callback(bal);
         });
@@ -1378,8 +1393,8 @@ function updateWalletBalances( address, force ){
                 asset_longname: '',
                 estimated_value: {
                     doge: numeral(qty).format('0.00000000'),
-                    usd: numeral(parseFloat(doge_info.price_usd) * qty).format('0.00'),
-                    xdp: numeral(qty / parseFloat(xdp_info.price_doge)).format('0.00000000'),
+                    usd: (doge_info && isFinite(Number(doge_info.price_usd))) ? numeral(Number(doge_info.price_usd) * qty).format('0.00') : '',
+                    xdp: (xdp_info && Number(xdp_info.price_doge) > 0) ? numeral(Number(String(qty).replace(/,/g,'')) / Number(xdp_info.price_doge)).format('0.00000000') : '',
                 },
                 quantity: qty
             });
@@ -1622,16 +1637,35 @@ function shouldRefreshNetworkInfo(last, now){
 // Handle updating basic wallet information via a call to explorer API
 function updateNetworkInfo( force ){
     var last = ls.getItem('networkInfoLastUpdated') || 0;
+    if(DW.NETWORK_INFO_RETRY_TIMER && !force)
+        return;
     if(shouldRefreshNetworkInfo(last, Date.now()) || force ){
         // DOGE/USD Price
-        $.getJSON( DW.EXPLORER_API + '/api/network', function( data ){
+        var request = $.getJSON( DW.EXPLORER_API + '/api/network', function( data ){
             if(data){
                 DW.NETWORK_INFO = data;
                 ls.setItem('networkInfo',JSON.stringify(data));
                 ls.setItem('networkInfoLastUpdated', Date.now());
+                DW.NETWORK_INFO_RETRY_DELAY = 5000;
+                if(DW.NETWORK_INFO_RETRY_TIMER){
+                    clearTimeout(DW.NETWORK_INFO_RETRY_TIMER);
+                    DW.NETWORK_INFO_RETRY_TIMER = null;
+                }
                 updateWalletOptions();
             }
         });
+        if(request && typeof request.fail === 'function'){
+            request.fail(function(){
+                if(DW.NETWORK_INFO_RETRY_TIMER)
+                    return;
+                var delay = Number(DW.NETWORK_INFO_RETRY_DELAY) || 5000;
+                DW.NETWORK_INFO_RETRY_DELAY = Math.min(delay * 2, 300000);
+                DW.NETWORK_INFO_RETRY_TIMER = setTimeout(function(){
+                    DW.NETWORK_INFO_RETRY_TIMER = null;
+                    updateNetworkInfo(true);
+                }, delay);
+            });
+        }
     }
 }
 
@@ -1688,17 +1722,21 @@ function isP2SH(script){
 
 // Get public key for a given network and address
 function getPublicKey(network, address){
-    var privkey = getPrivateKey(network, address),
-        pubkey  = bc.PrivateKey.fromWIF(privkey).toPublicKey().toString();
-    return pubkey;
+    var privkey = getPrivateKey(network, address);
+    if(!privkey)
+        return false;
+    return bc.PrivateKey.fromWIF(privkey).toPublicKey().toString();
 }
 
 // Get private key for a given network and address
 function getPrivateKey(network, address, prepend=false){
+    var info = getWalletAddressInfo(address);
+    if(info && parseInt(info.type)==3)
+        return false;
     var wallet = getWallet(),
         net    = (network=='testnet') ? 'testnet' : 'mainnet',
         priv   = false,
-        prependStr = 'p2wpkh:';
+        prependStr = 'p2wpkh:',
         bcName = (net=='testnet') ? 'dogetestnet' : 'dogemainnet', // Network name in bitcore
         bjName = (net=='testnet') ? 'dogetestnet' : 'dogemainnet', // Network name in bitcoinjs
         bcNet  = bc.Networks[bcName], // Bitcore Network
@@ -1880,17 +1918,19 @@ function getBalanceHtml(data){
     var html_collapse = (isParent && !isSearch) ? '<td align="right"><a href="#" class="balances-list-collapsible" >' + isCollapsed + '</a></td>' : '';
     // Don't display the item if this is a subasset and the parent asset is collapsed (unless we are doing a search)
     var html_style    = (parent && parentInfo && parentInfo.collapsed == false && !isSearch) ? 'display: none;' : '';
-    var html =  '<li class="balances-list-item ' + data.cls + '" data-asset="' + data.asset + '" data-type="' + data.type + '" data-parent="' + parent + '" style="' + html_style + '">' +
+    var iconUrl = safeExplorerUrl('icon', String(data.icon) + '.png'),
+        placeholderUrl = safeExplorerUrl('icon', 'XCP.png'),
+        html =  '<li class="balances-list-item ' + escapeHtmlAttribute(data.cls) + '" data-asset="' + escapeHtmlAttribute(data.asset) + '" data-type="' + escapeHtmlAttribute(data.type) + '" data-parent="' + escapeHtmlAttribute(parent) + '" style="' + html_style + '">' +
                 '    <div class="balances-list-icon' + ((parentInfo && data.isSearch != true) ? ' indented' : '') + '">' +
-                '        <img class="lazy-load" data-src="' + DW.EXPLORER_API + '/icon/' + data.icon + '.png" src="' + DW.EXPLORER_API + '/icon/XCP.png">' +
+                '        <img class="lazy-load" data-src="' + escapeHtmlAttribute(iconUrl) + '" src="' + escapeHtmlAttribute(placeholderUrl) + '">' +
                 '    </div>' +
                 '    <div class="balances-list-info">' +
                 '        <table width="100%">' +
                 '        <tr>' +
-                '            <td class="balances-list-asset" colspan="' + (isParent ? 1 : 2) + '">' + data.asset + '</td>' + html_collapse + 
+                '            <td class="balances-list-asset" colspan="' + (isParent ? 1 : 2) + '">' + escapeHtml(data.asset) + '</td>' + html_collapse +
                 '        <tr>' +
-                '            <td class="balances-list-amount">' + data.quantity + '</td>' +
-                '            <td class="balances-list-price">' + value + '</td>' +
+                '            <td class="balances-list-amount">' + escapeHtml(data.quantity) + '</td>' +
+                '            <td class="balances-list-price">' + escapeHtml(value) + '</td>' +
                 '        </tr>' +
                 '        </table>' +
                 '    </div>' +
@@ -1973,11 +2013,11 @@ function getHistoryHtml(data){
     } else if(type=='cancel'){
         src = 'images/icons/cancel.png';
     } else if((type=='send'||type=='order'||type=='issuance'||type=='destruction') && data.asset!='BTC'){
-        src = DW.EXPLORER_API + '/icon/'  + String(data.icon).toUpperCase() + '.png';
+        src = safeExplorerUrl('icon', String(data.icon).toUpperCase() + '.png');
     } else if(type=='sweep'){
         src = 'images/icons/sweep.png';
     }
-    var icon = '<img src="' + src + '"/>';
+    var icon = '<img src="' + escapeHtmlAttribute(src) + '"/>';
     // Determine the correct description string to show
     var str  = '',
         amt  = String(data.quantity).replace('-','');
@@ -2013,15 +2053,16 @@ function getHistoryHtml(data){
         cls += ' history-list-sent';
     // Determine correct asset name to display (if any)
     var asset = (data.asset) ? data.asset : '';
-    var html =  '<li class="history-list-item ' + cls + '" txhash="' + data.tx + '" txtype="' + type + '" + asset="' + asset + '">' +
+    var timestamp = Number(data.timestamp),
+        html =  '<li class="history-list-item ' + escapeHtmlAttribute(cls) + '" txhash="' + escapeHtmlAttribute(data.tx) + '" txtype="' + escapeHtmlAttribute(type) + '" asset="' + escapeHtmlAttribute(asset) + '">' +
                 '    <div class="history-list-icon">' + icon + '</div>' +
                 '    <div class="history-list-info">' +
                 '        <table width="100%">' +
                 '        <tr>' +
                 '           <td>' +
-                '                <div class="history-list-amount">' + amount + '</div>' +
-                '                <div class="history-list-asset">' + asset + '</div>' +
-                '                <div class="history-list-timestamp"><span data-livestamp='  + data.timestamp + ' class="nowrap"></span></div>' +
+                '                <div class="history-list-amount">' + escapeHtml(amount) + '</div>' +
+                '                <div class="history-list-asset">' + escapeHtml(asset) + '</div>' +
+                '                <div class="history-list-timestamp"><span data-livestamp="' + (isFinite(timestamp) ? timestamp : '') + '" class="nowrap"></span></div>' +
                 '           </td>' +
                 '        </tr>' +
                 '        </table>' +
@@ -2083,8 +2124,8 @@ function resetAssetInfo(asset){
     $('#video-header').hide();
     $('#audio-header').hide();
     $('#custom-content-header').hide();
-    $('#artwork-image').attr('src','images/icons/xdp.png').hide();
-    $('#artwork-stamp').attr('src','images/icons/xdp.png').hide();
+    $('#artwork-image').attr('src','images/icons/XDP.png').hide();
+    $('#artwork-stamp').attr('src','images/icons/XDP.png').hide();
     $('#video-wrapper').html('').hide();
     $('#video-wrapper-youtube').html('').hide();
     $('#audio-wrapper').html('').hide();
@@ -2106,8 +2147,8 @@ function loadAssetInfo(asset){
         resetAssetInfo();
         // Name & Icon
         $('#asset-name').text(asset);
-        $('#asset-icon').attr('src', DW.EXPLORER_API + '/icon/' + icon + '.png');
-        $('#asset-info-more').attr('href', DW.EXPLORER_API + '/asset/' + asset);
+        $('#asset-icon').attr('src', safeExplorerUrl('icon', String(icon) + '.png'));
+        $('#asset-info-more').attr('href', safeExplorerUrl('asset', asset));
         // Estimated Value
         var val = balance.estimated_value;
         $('#asset-value-doge').text(numeral(val.doge).format('0,0.00000000'));
@@ -2116,6 +2157,10 @@ function loadAssetInfo(asset){
         var bal = balance.quantity,
             fmt = (balance.quantity.indexOf('.')==-1) ? '0,0' : '0,0.00000000';
         $('#asset-current-balance').text(numeral(bal).format(fmt));
+        // Show a blank instead of throwing when a price is missing (numeral throws on NaN, e.g. DOGE info while network info is rate limited)
+        var formatAssetNumber = function(value, format){
+            return (value != null && !isFinite(Number(value))) ? '' : numeral(value).format(format);
+        };
         // Callback function to process asset information
         var cb = function(o){
             if(!o.error){
@@ -2126,17 +2171,17 @@ function loadAssetInfo(asset){
                     fmt     = (String(o.supply).indexOf('.')==-1) ? '0,0' : '0,0.00000000',
                     lock    = $('#asset-locked-status'),
                     mcap    = o.market_info.doge.price * o.supply;
-                $('#asset-total-supply').text(numeral(o.supply).format(fmt));
-                $('#market-xdp-price-xdp').text(numeral(o.market_info.xdp.price).format(fmtA));
-                $('#market-xdp-price-usd').text(numeral(o.market_info.xdp.price * xdp_usd).format(fmtA));
-                $('#market-xdp-floor-xdp').text(numeral(o.market_info.xdp.floor).format(fmtA));
-                $('#market-xdp-floor-usd').text(numeral(o.market_info.xdp.floor * xdp_usd).format(fmtA));
-                $('#market-doge-price-doge').text(numeral(o.market_info.doge.price).format(fmtA));
-                $('#market-doge-price-usd').text(numeral(o.market_info.doge.price * doge_usd).format(fmtA));
-                $('#market-doge-floor-doge').text(numeral(o.market_info.doge.floor).format(fmtA));
-                $('#market-doge-floor-usd').text(numeral(o.market_info.doge.floor * doge_usd).format(fmtA));
-                $('#market-marketcap-doge').text(numeral(mcap).format(fmtA));
-                $('#market-marketcap-usd').text(numeral(mcap * doge_usd).format(fmtB));
+                $('#asset-total-supply').text(formatAssetNumber(o.supply, fmt));
+                $('#market-xdp-price-xdp').text(formatAssetNumber(o.market_info.xdp.price, fmtA));
+                $('#market-xdp-price-usd').text(formatAssetNumber(o.market_info.xdp.price * xdp_usd, fmtA));
+                $('#market-xdp-floor-xdp').text(formatAssetNumber(o.market_info.xdp.floor, fmtA));
+                $('#market-xdp-floor-usd').text(formatAssetNumber(o.market_info.xdp.floor * xdp_usd, fmtA));
+                $('#market-doge-price-doge').text(formatAssetNumber(o.market_info.doge.price, fmtA));
+                $('#market-doge-price-usd').text(formatAssetNumber(o.market_info.doge.price * doge_usd, fmtA));
+                $('#market-doge-floor-doge').text(formatAssetNumber(o.market_info.doge.floor, fmtA));
+                $('#market-doge-floor-usd').text(formatAssetNumber(o.market_info.doge.floor * doge_usd, fmtA));
+                $('#market-marketcap-doge').text(formatAssetNumber(mcap, fmtA));
+                $('#market-marketcap-usd').text(formatAssetNumber(mcap * doge_usd, fmtB));
                 // Force locked on certain items
                 if(['DOGE','XDP'].indexOf(asset)!=-1)
                     o.locked = true;
@@ -2258,7 +2303,7 @@ function loadExtendedInfo(data){
             showExtendedAssetInfo(o);
         }).fail(function(){
             // Try to request the JSON through the explorer relay
-            var url = DW.EXPLORER_API + '/relay?url=' + desc;
+            var url = DW.EXPLORER_API + '/relay?url=' + encodeURIComponent(String(desc));
             $.getJSON( url, function( o ){ 
                 showExtendedAssetInfo(o);
             });
@@ -2275,13 +2320,13 @@ function showProjectInfo(info){
     info.projects.forEach(function(project){
         html += '<div class="alert alert-success bold text-center" style="margin: 15px 15px 15px 15px;">';
         if(project.name=='Assetic'){
-            html += 'This is officially an <a href="' + project.site + '" target="_blank">ASS</a>'
+            html += 'This is officially an <a href="' + escapeHtmlAttribute(safeHttpUrl(project.site)) + '" target="_blank">ASS</a>'
         } else {
             html += '    This is an official card in the ';
             if(project.site){
-                html += '<a href="' + project.site + '" target="_blank">' + project.name + '</a> project';
+                html += '<a href="' + escapeHtmlAttribute(safeHttpUrl(project.site)) + '" target="_blank">' + escapeHtml(project.name) + '</a> project';
             } else {
-                html += project.name;
+                html += escapeHtml(project.name);
             }
         }
         html += '</div>';
@@ -2325,20 +2370,21 @@ function updateAddressList(){
                     cls += ' striped'
                     cnt = 0;
                 }
-                var label   = item.label,
-                    address = item.address,
+                var label   = escapeHtml(item.label),
+                    address = escapeHtml(item.address),
                     id      = item.address;
                 // Highlight the filter/search
                 if(filter){
-                    label   = label.replace(filter,'<span class="highlight-search-term">' + filter + '</span>');
-                    address = address.replace(filter,'<span class="highlight-search-term">' + filter + '</span>');
+                    var safeFilter = escapeHtml(filter);
+                    label   = label.replace(safeFilter,'<span class="highlight-search-term">' + safeFilter + '</span>');
+                    address = address.replace(safeFilter,'<span class="highlight-search-term">' + safeFilter + '</span>');
                 }
                 var doge      = getAddressBalance(address, 'DOGE'),
                     xdp      = getAddressBalance(address, 'XDP'),
                     doge_amt = (doge) ? doge.quantity : 0,
                     xdp_amt  = (xdp) ? xdp.quantity : 0,
                     fmt = '0,0.00000000';
-                html += '<li class="' + cls + ' address-list-item" data-address="' + id + '">';
+                html += '<li class="' + cls + ' address-list-item" data-address="' + escapeHtmlAttribute(id) + '">';
                 html += '    <div class="address-list-info">';
                 html += '        <div class="address-list-label">' + label + '</div>';
                 html += '        <div class="address-list-address">' + address + '</div>';
@@ -2373,6 +2419,9 @@ function loadTransactionInfo(data){
     //     tx: 'b11c049d86bc8386e42aa82b4f998062f65abb126c08155a3a443f141eabdf08',
     //     asset: ''
     // };
+    var allowedTypes = ['bet', 'broadcast', 'burn', 'cancel', 'destruction', 'dividend', 'dogepay', 'issuance', 'order', 'send', 'sweep'];
+    if(!data || allowedTypes.indexOf(data.type) === -1)
+        return;
     DW.CURRENT_TRANSACTION = data;
     $('.history-content').load('html/history/' + data.type + '.html');
 } 
@@ -2490,7 +2539,12 @@ function getCpErrorMessage(o, defaultMessage){
         if(msg.indexOf(status)==-1)
             msg += ' (' + status + ')';
     }
-    return msg;
+    return String(msg)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 /*
@@ -2571,12 +2625,12 @@ function cpMultiSend(network, source, destination, memo, memo_is_hex, asset, qua
 // Sometimes the first mpma tx has not propagated to mempool before second mpma tx is generated, resulting in API error when tx is not found
 // Now we retry the second mpma tx after a brief delay, to let the first tx propagate a bit
 function cpMultiSecondSend(network, source, destination, memo, memo_is_hex, asset, quantity, fee, txid, count, callback){
-    var cb  = (typeof callback === 'function') ? callback : false;
+    var cb  = (typeof callback === 'function') ? callback : false,
         cnt = (count) ? count : 1,
         max = 10,   // Max number of retries
         ms  = 3000; // Sleep time in milliseconds
     // Try to generate the transaction until max tries
-    if(count <= max){
+    if(cnt <= max){
         updateTransactionStatus('pending', 'Generating second dogeparty transaction...');
         // Create unsigned send transaction
         createMultiSend(network, source, destination, memo, memo_is_hex, asset, quantity, fee, txid, function(o){
@@ -2603,13 +2657,13 @@ function cpMultiSecondSend(network, source, destination, memo, memo_is_hex, asse
                         cbError(o, 'Error while trying to sign second transaction', cb);
                     }
                 });
-            } else if(o.error){
-                var error = o.error.data.message;
+            } else if(o && o.error){
+                var error = (o.error.data && o.error.data.message) ? String(o.error.data.message) : '';
                 // Retry if error is missing tx from mempool (wait a bit for it to propagate)
                 if(error.indexOf('No such mempool or blockchain transaction') !== -1){
                     cnt++;
                     updateTransactionStatus('pending', 'Preparing to generate second transaction...');
-                    // Retry in 2 seconds
+                    // Retry in 3 seconds
                     setTimeout(function(){
                         cpMultiSecondSend(network, source, destination, memo, memo_is_hex, asset, quantity, fee,  txid, cnt, callback);
                     },ms);
@@ -2617,12 +2671,14 @@ function cpMultiSecondSend(network, source, destination, memo, memo_is_hex, asse
                     updateTransactionStatus('error', 'Error generating second transaction!');
                     cbError(o, 'Error while trying to create second transaction', cb);
                 }
+            } else {
+                updateTransactionStatus('error', 'Error generating second transaction!');
+                cbError(o, 'Error while trying to create second transaction', cb);
             }
         });
     } else {
-        // Maxed out on tries... Throw error to user
-        updateTransactionStatus('error', 'Error generating second transaction!');
-        cbError(o, 'Error while trying to generate second transaction', cb);
+        updateTransactionStatus('error', 'First transaction broadcast, but second transaction generation failed!');
+        cbError(null, 'The first transaction was broadcast, but the second transaction could not be generated after ' + max + ' attempts.', cb);
     }
 }
 
@@ -3077,10 +3133,24 @@ function createMultiSend(network, source, destination, memo, memo_is_hex, asset,
     // Pass forward txid if given (used in MPMA sends to reference pre-tx)
     if(txid)
         data.params.p2sh_pretx_txid = txid;
-    // Pass forward public key
-    var pubkey = getPublicKey(network, source);
-    if(pubkey)
-        data.params.pubkey = pubkey;
+    // Pass forward public key (MPMA p2sh encoding requires one)
+    var pubkey = false,
+        info = getWalletAddressInfo(source),
+        message;
+    try {
+        pubkey = getPublicKey(network, source);
+    } catch(e) {
+        pubkey = false;
+    }
+    if(!pubkey){
+        message = (info && parseInt(info.type)==3)
+            ? 'Watch-only addresses cannot send. Select an address whose private key is stored in this wallet.'
+            : 'Unable to obtain the source address public key required for Multi Send.';
+        if(typeof callback === 'function')
+            callback({ error: { code: 'missing_source_public_key', message: message } });
+        return;
+    }
+    data.params.pubkey = pubkey;
     cpRequest(network, data, function(o){
         if(typeof callback === 'function')
             callback(o);
@@ -3367,6 +3437,11 @@ function signTransaction(network, source, destination, unsignedTx, callback){
             bcNet    = bc.Networks[bcName], // Bitcore Network
             callback = (typeof callback === 'function') ? callback : false,
             privKey  = getPrivateKey(net, source);
+        if(!privKey){
+            if(callback)
+                callback(false);
+            return;
+        }
         // Set the appropriate network and get key
         NETWORK   = bcNet;
         var dwKey = new DWPrivateKey(privKey);
@@ -3465,8 +3540,13 @@ function signP2SHTransaction(network, source, destination, unsignedTx, callback)
         bjName     = (net=='testnet') ? 'dogetestnet' : 'dogemainnet', // Network name in bitcoinjs
         bjNet      = bj.networks[bjName], // BitcoinJS Network        
         callback   = (typeof callback === 'function') ? callback : false,
-        privKey    = getPrivateKey(net, source),
-        dwKey      = new DWPrivateKey(privKey),
+        privKey    = getPrivateKey(net, source);
+    if(!privKey){
+        if(callback)
+            callback(false);
+        return;
+    }
+    var dwKey      = new DWPrivateKey(privKey),
         keyPair    = bitcoinjs.ECPair.fromWIF(dwKey.getWIF(), bjNet),
         dataTx     = bitcoinjs.Transaction.fromHex(unsignedTx), // The unsigned second part of the 2 part P2SH transactions
         sigType    = bitcoinjs.Transaction.SIGHASH_ALL;         // This shouldn't be changed unless you REALLY know what you're doing
@@ -3551,7 +3631,10 @@ function getUTXOs(network, address, callback){
 // Handle signing a message and returning the signature
 function signMessage(network, source, message){
     var net = (network=='testnet') ? 'testnet' : 'mainnet',
-        key = bc.PrivateKey.fromWIF(getPrivateKey(net, source)),
+        privateKey = getPrivateKey(net, source);
+    if(!privateKey)
+        return false;
+    var key = bc.PrivateKey.fromWIF(privateKey),
         previousMagic = bc.Message.MAGIC_BYTES;
     try {
         bc.Message.MAGIC_BYTES = new bc.deps.Buffer('Dogecoin Signed Message:\n');
@@ -3714,7 +3797,8 @@ function dialogViewAddress(address){
             var msg = $('<div class="text-center"></div>');
             addr = (address) ? address : getWalletAddress();
             msg.qrcode({ text: addr });
-            msg.append('<div id="viewAddress" style="margin-top:10px" class="doge-wallet-blackbox">' + addr + '</div>');
+            msg.append('<div id="viewAddress" style="margin-top:10px" class="doge-wallet-blackbox"></div>');
+            msg.find('#viewAddress').text(addr);
             return msg;
         },
         buttons:[{
@@ -3753,7 +3837,7 @@ function dialogRemoveWalletAddress(address){
     // Make sure wallet is unlocked
     if(dialogCheckLocked('remove an address'))
         return;
-    dialogConfirm( 'Are you Sure?', 'Remove address ' + address + ' from your wallet?', false, true, function(){ 
+    dialogConfirm( 'Are you Sure?', 'Remove address ' + escapeHtml(address) + ' from your wallet?', false, true, function(){
         removeWalletAddress(address);
         updateAddressList();
     });
@@ -3767,19 +3851,24 @@ function dialogViewPrivateKey(address){
         dialogMessage('Wallet Locked!', 'You will need to unlock your wallet before you can view the private key', true);
         return;
     }
+    var info = getWalletAddressInfo(address);
+    if(info && parseInt(info.type)==3){
+        dialogMessage('Watch-only address', 'This is a watch-only address. Its private key is not stored in this wallet.', false);
+        return;
+    }
     if(dialogCheckAddressAccess('view its private key', address))
         return;
     BootstrapDialog.show({
         type: 'type-default',
         cssClass: 'dialog-view-privkey',
         closeByBackdrop: false,
-        title: '<i class="fa fa-lg fa-fw fa-user-secret"></i> Private Key for ' + address,
+        title: '<i class="fa fa-lg fa-fw fa-user-secret"></i> Private Key for ' + escapeHtml(address),
         message: function(dialog){
             var msg  = $('<div class=""></div>'),
                 net  = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet';
                 addr = (address) ? address : DW.WALLET_ADDRESS,
                 key  = getPrivateKey(net, addr, true);
-            msg.append('<div style="margin-top:10px" class="doge-wallet-blackbox">' + key + '</div>');
+            msg.append($('<div>').addClass('doge-wallet-blackbox').css('margin-top', '10px').text(key));
             msg.append('<div class="alert alert-danger fade in center bold">' +
                             '<h3>Write this private key down and keep it safe!</h3>' +
                             '<ul>' +
@@ -3918,7 +4007,7 @@ function dialogPassphrase(){
         message: function(dialog){
             var msg = $('<div></div>');
             msg.append('<p>Your twelve-word wallet passphrase is shown in the black box below.</p>');
-            msg.append('<div class="doge-wallet-passphrase">' + getWalletPassphrase() + '</div>');
+            msg.append($('<div>').addClass('doge-wallet-passphrase').text(getWalletPassphrase()));
             msg.append('<div class="alert alert-danger fade in center bold">' +
                             '<h3>Write your passphrase down and keep it safe!</h3>' +
                             '<ul>' +
@@ -3989,7 +4078,7 @@ function dialogUpdateAvailable(version){
         title: '<i class="fa fa-lg fa-fw fa-upload"></i> New version available!',
         message: function(dialog){
             var msg = $('<div class="center"></div>');
-            msg.append('<p>A new version of DogeWallet (' + version + ') is now available for download!</p>');
+            msg.append($('<p>').text('A new version of DogeWallet (' + version + ') is now available for download!'));
             return msg;
         },
         buttons:[{
@@ -4011,7 +4100,7 @@ function dialogUpdateAvailable(version){
                         plat = os.platform(),
                         arch = os.arch(),
                         file = 'DogeWallet.',
-                        url  = 'https://github.com/DogepartyXDP/dogewallet-desktop/releases/download/v' + version + '/';
+                        url  = 'https://github.com/DogepartyXDP/dogewallet-desktop/releases/download/v' + encodeURIComponent(String(version)) + '/';
                     // Determine the correct file to download based off platform and architecture
                     if(plat=='darwin'){
                         file += 'osx64.dmg';
@@ -4075,7 +4164,7 @@ function dialogCheckLocked(action, callback){
 function dialogCheckAddressAccess(action, address){
     var address = address || DW.WALLET_ADDRESS;
     if(!canAccessWalletAddress(address)){
-        dialogMessage('Address Unavailable', 'The active wallet seed does not derive ' + address + '. You cannot ' + action + ' with this address. Remove the stale address from the Addresses screen or reopen the wallet that controls it.', true);
+        dialogMessage('Address Unavailable', 'The active wallet seed does not derive ' + escapeHtml(address) + '. You cannot ' + escapeHtml(action) + ' with this address. Remove the stale address from the Addresses screen or reopen the wallet that controls it.', true);
         return true;
     }
     return false;
@@ -4316,7 +4405,7 @@ function dialogDispenserBuy(){
         type: 'type-default',
         id: 'dialog-dispenser-buy',
         closeByBackdrop: false,
-        title: '<i class="fa fa-fw fa-btc"></i> Buy ' + DW.DIALOG_DATA.name,
+        title: '<i class="fa fa-fw fa-btc"></i> Buy ' + escapeHtml(DW.DIALOG_DATA.name),
         message: $('<div></div>').load('html/dispensers/dispenser-buy.html'),
     });
 }
@@ -4721,8 +4810,9 @@ function displayContextMenu(event){
         mnu.append(new nw.MenuItem({ 
             label: 'View on TokenScan.io',
             click: function(){ 
-                var url  = DW.EXPLORER_API + '/tx/' + tx;
-                nw.Shell.openExternal(url);
+                var url = safeExplorerUrl('tx', tx);
+                if(url)
+                    nw.Shell.openExternal(url);
             }
         }));
         menu = mnu;
@@ -4925,10 +5015,11 @@ function processURIData(data){
                     // Use given address or default to current address
                     var addr = (o.address) ? o.address : DW.WALLET_ADDRESS,
                         host = getUrlHostname(o.callback),
-                        key  = getPrivateKey(DW.WALLET_NETWORK, addr);
+                        net  = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
+                        key  = getPrivateKey(net, addr);
                     // Only proceed if we were able to get the key for the address
                     if(key){
-                        var sig = signMessage(DW.WALLET_NETWORK, addr, o.message);
+                        var sig = signMessage(net, addr, o.message);
                         if(sig){
                             o.address   = addr;
                             o.signature = sig;
@@ -4991,7 +5082,7 @@ function processURIData(data){
                     });
                 }
                 ls.setItem('walletAddresses', JSON.stringify(DW.WALLET_ADDRESSES));
-                dialogMessage('<i class="fa fa-lg fa-fw fa-info-circle"></i> Import Successful', 'The following addresses have been added to Dogewallet: <br/>' + txt);
+                dialogMessage('<i class="fa fa-lg fa-fw fa-info-circle"></i> Import Successful', 'The following addresses have been added to Dogewallet: <br/>' + escapeHtml(txt).replace(/&lt;br&gt;/g, '<br>'));
             }
         } else if(o.address){
             // Check if wallet is locked... if so, notify user that they have to unlock wallet
@@ -5008,7 +5099,7 @@ function processURIData(data){
         // Handle processing URL externally
         } else if(o.url && /^(http|https):/i.test(o.url)){
             var host = getUrlHostname(o.url);
-            dialogConfirm( 'Are you Sure?', 'Open url to ' + host + '?', false, true, function(){ 
+            dialogConfirm( 'Are you Sure?', 'Open url to ' + escapeHtml(host) + '?', false, true, function(){
                 nw.Shell.openExternal(o.url);
             });
         } else {
@@ -5139,7 +5230,7 @@ function updateMarketsView(market){
     // Define some random records/data for testing
     var data = [];
     // Handle looking up all market pairs for the given market
-    for( name in DW.EXCHANGE_MARKETS){
+    for(var name in DW.EXCHANGE_MARKETS){
         var rec = JSON.parse(JSON.stringify(DW.EXCHANGE_MARKETS[name])),
             a   = name.split('/'),
             b   = String(rec[1]).split('/');
@@ -5197,7 +5288,7 @@ function openMarket(market, win){
                 return;
             if(!DogeWalletDex.cacheAssetDivisibility(DW.ASSET_DIVISIBLE, asset, o)){
                 failed = true;
-                dialogMessage('Error', 'Unable to retrieve asset divisibility for ' + asset + '.', true);
+                dialogMessage('Error', 'Unable to retrieve asset divisibility for ' + escapeHtml(asset) + '.', true);
                 return;
             }
             resolved[idx] = o.asset;
@@ -5210,21 +5301,25 @@ function openMarket(market, win){
         }, false, function(){
             if(!failed){
                 failed = true;
-                dialogMessage('Error', 'Unable to retrieve asset divisibility for ' + asset + '.', true);
+                dialogMessage('Error', 'Unable to retrieve asset divisibility for ' + escapeHtml(asset) + '.', true);
             }
         });
     });
 }
 
 
+// Draw the market chart from cached data after its partial loads
+function drawLoadedMarketChart(){
+    var data = DW.MARKET_DATA && DW.MARKET_DATA[DW.MARKET_NAME];
+    if(data && data.chart && typeof updateMarketChart === 'function')
+        updateMarketChart(DW.MARKET_NAME);
+}
+
 // Function to handle loading various chart types
 function loadChartType(chart){
     // Handle loading the correct chart
-    $('#market-chart-container').load('html/exchange/charts/' + chart + '.html');
-    // Load chart data after brief delay to let page load
-    setTimeout(function(){
-        updateMarketChart(DW.MARKET_NAME);
-    },100);
+    // Draw once the partial has loaded (it defines updateMarketChart) and chart data is cached
+    $('#market-chart-container').load('html/exchange/charts/' + chart + '.html', drawLoadedMarketChart);
 }
 
 
@@ -5253,7 +5348,7 @@ function updateMarketDivisibilityState(market, error){
     if(market==DW.MARKET_NAME)
         $('#market-buy-form button[type="submit"], #market-sell-form button[type="submit"]').prop('disabled', !ready);
     if(error && market==DW.MARKET_NAME)
-        dialogMessage('Error', 'Unable to retrieve divisibility for ' + error + '. Order entry remains disabled.', true);
+        dialogMessage('Error', 'Unable to retrieve divisibility for ' + escapeHtml(error) + '. Order entry remains disabled.', true);
     return ready;
 }
 
@@ -5283,7 +5378,9 @@ function updateMarket(market, force){
         // Get all market chart data then update the chart
         updateMarketChartData(market, 1, true, function(data){
             DW.MARKET_DATA[market].chart = data;
-            updateMarketChart(market);
+            // The chart partial may not have loaded yet; its load callback draws it then
+            if(typeof updateMarketChart === 'function' && $('#market-chart').length)
+                updateMarketChart(market);
         });
     } else {
         // Update views using cached data
@@ -5293,7 +5390,8 @@ function updateMarket(market, force){
         updateMarketHistoryView(market);
         updateMarketHistoryView(market, DW.WALLET_ADDRESS);
         updateMarketOrdersView(market, DW.WALLET_ADDRESS);
-        updateMarketChart(market, 10); // delay loading by 10ms to allow chart content to load
+        if(typeof updateMarketChart === 'function' && $('#market-chart').length)
+            updateMarketChart(market, 10); // delay loading by 10ms to allow chart content to load
     }
 }
 
@@ -5364,8 +5462,8 @@ function updateMarketBasicsView( market ){
         fullname = (o.longname!='') ? o.longname : o.name;
         fmt      = (o.price.last.indexOf('.')!=-1) ? '0,0.00000000' : '0,0';
     $('div.market-name').text(name + ' EXCHANGE');
-    $('.market-icon img').attr('src', DW.EXPLORER_API + '/icon/' + assets[0] + '.png');
-    $('.market-pair img').attr('src', DW.EXPLORER_API + '/icon/' + assets[1] + '.png');
+    $('.market-icon img').attr('src', safeExplorerUrl('icon', String(assets[0]) + '.png'));
+    $('.market-pair img').attr('src', safeExplorerUrl('icon', String(assets[1]) + '.png'));
     $('.market-pair span').text(o.name);
     $('#last-price').text(numeral(o.price.last).format(fmt));
     var pct = numeral(o['24hour'].percent_change).format('0,0.00') + '%',
@@ -5392,7 +5490,9 @@ function updateMarketOrderbookView( market ){
         return;
     var o = DW.MARKET_DATA[market].orderbook;
     // Update the market depth chart
-    updateMarketDepthChart(market, o);
+    // The depth chart partial may not have loaded yet when the order book arrives
+    if(typeof updateMarketDepthChart === 'function')
+        updateMarketDepthChart(market, o);
     // Calculate amount and sum for asks
     var asks  = 0,
         bids  = 0,
@@ -5427,6 +5527,7 @@ function updateMarketOrderbookView( market ){
         scrollY:        "300px",
         scrollCollapse: false,
         paging:         false,
+        columnDefs: [{ targets: '_all', render: $.fn.dataTable.render.text() }],
         language: {
             emptyTable: "No sell orders found"
         },
@@ -5455,6 +5556,7 @@ function updateMarketOrderbookView( market ){
         scrollY:        "300px",
         scrollCollapse: false,
         paging:         false,
+        columnDefs: [{ targets: '_all', render: $.fn.dataTable.render.text() }],
         language: {
             emptyTable: "No buy orders found"
         },
@@ -5505,12 +5607,13 @@ function updateMarketHistoryView(market, address){
             null,
             null
         ],
+        columnDefs: [{ targets: '_all', render: $.fn.dataTable.render.text() }],
         language: {
             emptyTable: "No trades found"
         },
         createdRow: function( row, data, idx ){
             var cls = (data[1]=='sell') ? 'red' : 'green';
-            $('td', row).eq(0).html('<a href="' + DW.EXPLORER_API + '/tx/' + data[5] + '" target="_blank">' + moment.unix(data[0]).format('MM/DD/YY HH:mm') + '</a>');
+            $('td', row).eq(0).empty().append($('<a>').attr({ href: safeExplorerUrl('tx', data[5]), target: '_blank' }).text(moment.unix(data[0]).format('MM/DD/YY HH:mm')));
             $('td', row).eq(1).removeClass('red green').addClass(cls);
             $('td', row).eq(2).text(numeral(data[2]).format(formats.price));
             $('td', row).eq(3).text(numeral(data[3]).format(formats.amount));
@@ -5544,8 +5647,8 @@ function updateMarketAssetInfo(market){
                 }
                 xdp.text(numeral(o.estimated_value.xdp).format('0,0.00000000'));
                 usd.text(numeral(o.estimated_value.usd).format('0,0.00'));
-                icon.attr('src',DW.EXPLORER_API + '/icon/' + asset + '.png');
-                more.attr('href',DW.EXPLORER_API + '/asset/' + asset);
+                icon.attr('src', safeExplorerUrl('icon', String(asset) + '.png'));
+                more.attr('href', safeExplorerUrl('asset', asset));
                 if(updateMarketDivisibilityState(market)){
                     if(DW.MARKET_DATA[market].orderbook)
                         updateMarketOrderbookView(market);
@@ -5565,7 +5668,7 @@ function updateMarketAssetInfo(market){
             if(!o.error){
                 var rating = o['rating_current'],
                     text   = (rating>0) ? rating : 'NA',
-                    html   = '<a href="https://reputation.coindaddy.io/xdp/asset/' + asset + '" data-toggle="tooltip" data-placement="bottom" title="View Feedback" target="_blank"><div class="rateit" data-rateit-readonly="true" data-rateit-value="' + rating + '" data-rateit-ispreset="true"></div></a> <span class="rateit-score">' + text + '</span>';
+                    html   = '<a href="https://reputation.coindaddy.io/xdp/asset/' + encodeURIComponent(String(asset)) + '" data-toggle="tooltip" data-placement="bottom" title="View Feedback" target="_blank"><div class="rateit" data-rateit-readonly="true" data-rateit-value="' + escapeHtmlAttribute(rating) + '" data-rateit-ispreset="true"></div></a> <span class="rateit-score">' + escapeHtml(text) + '</span>';
                 html += '<a href="#" class="btn btn-xs btn-success pull-right" data-toggle="tooltip" data-placement="left" title="Leave Feedback" target="_blank"><i class="fa fa-lg fa-bullhorn auto-width"></i></a>'
                 $(sel + ' .reputation').html(html);
                 $('.rateit').rateit();
@@ -5608,6 +5711,7 @@ function updateMarketOrdersView(market, address){
             { className: "no-right-border" },
             { className: "text-right nowrap" }
         ],
+        columnDefs: [{ targets: '_all', render: $.fn.dataTable.render.text() }],
         language: {
             emptyTable: "No open orders found"
         },
@@ -5617,15 +5721,14 @@ function updateMarketOrdersView(market, address){
         },
         createdRow: function( row, data, idx ){
             var cls = (data[1]=='sell') ? 'red' : 'green',
-                blk = 
-                txt = '<a data-toggle="tooltip" data-placement="right" title="Order expires at block #' + numeral(data[6]).format('0,0') + '"><i class="fa fa-lg fa-info-circle"></i></a>';
-            txt += '<a href="' + DW.EXPLORER_API + '/tx/' + data[5] + '" target="_blank">' + moment.unix(data[0]).format('MM/DD/YY HH:mm') + '</a>';;
-            $('td', row).eq(0).html(txt);
+                info = $('<a>').attr({ 'data-toggle': 'tooltip', 'data-placement': 'right', title: 'Order expires at block #' + numeral(data[6]).format('0,0') }).append('<i class="fa fa-lg fa-info-circle"></i>'),
+                txLink = $('<a>').attr({ href: safeExplorerUrl('tx', data[5]), target: '_blank' }).text(moment.unix(data[0]).format('MM/DD/YY HH:mm'));
+            $('td', row).eq(0).empty().append(info).append(txLink);
             $('td', row).eq(1).removeClass('red green').addClass(cls);
             $('td', row).eq(2).text(numeral(data[2]).format(formats.price));
             $('td', row).eq(3).text(numeral(data[3]).format(formats.amount));
             $('td', row).eq(4).text(numeral(data[4]).format(formats.total));
-            $('td', row).eq(5).html('<a href="#" class="red cancel-button" data-toggle="tooltip" data-placement="left" title="Cancel" data-tx="' + data[7] + '"><i class="fa fa-lg fa-times-circle auto-width"></i></a>');
+            $('td', row).eq(5).empty().append($('<a>').attr({ href: '#', 'data-toggle': 'tooltip', 'data-placement': 'left', title: 'Cancel', 'data-tx': String(data[7]) }).addClass('red cancel-button').append('<i class="fa fa-lg fa-times-circle auto-width"></i>'));
         }
     });
 }
@@ -5726,8 +5829,9 @@ function getDispensersRowCount(){
 // Handle adding a market tab and content table
 function addDispenserWatchlist(asset){
     var id      = String(asset).replace(/\./g,'-'),
-        tab     = '<li class="tab" data-asset="' + asset +'"><a href="#' + id + '" data-toggle="tab"><img src="' + DW.EXPLORER_API + '/icon/' + asset + '.png" class="fw-icon-20"> ' + asset + '</a></li>',
-        content = '<div class="tab-pane" id="' + id + '">' +
+        safeId  = escapeHtmlAttribute(id),
+        tab     = '<li class="tab" data-asset="' + escapeHtmlAttribute(asset) +'"><a href="#' + safeId + '" data-toggle="tab"><img src="' + escapeHtmlAttribute(safeExplorerUrl('icon', String(asset) + '.png')) + '" class="fw-icon-20"> ' + escapeHtml(asset) + '</a></li>',
+        content = '<div class="tab-pane" id="' + safeId + '">' +
                   '    <div class="panel panel-default table-responsive">' +
                   '        <table class="datatable table table-striped cell-border table-hover table-condensed text-right" width="100%">' +
                   '        <thead>' +
@@ -6140,6 +6244,17 @@ function showExtendedAssetInfo(json){
     showAssetArtwork(json);
 }
 
+function appendMetadataLinkRow(table, type, value){
+    var row = $('<tr>').append($('<th>').text(type)),
+        cell = $('<td>'),
+        safe = safeHttpUrl(getValidUrl(value));
+    if(safe)
+        cell.append($('<a>').attr({ href: safe, target: '_blank' }).text(value));
+    else
+        cell.text(value);
+    table.append(row.append(cell));
+}
+
 
  // Function to handle displaying any enhanced asset information (CIP25)
 function showExtendedInfo(o){
@@ -6147,16 +6262,16 @@ function showExtendedInfo(o){
     if(o.name)          $('#assetName').text(o.name).parent().show();
     if(o.website){
         var url = getValidUrl(o.website);
-        if(isValidUrl(url)){
-            $('#assetWebsite').html('<a href="' + url + '" target="_blank">' + url + '</a>').parent().show();        
+        if(setSafeExternalLink('#assetWebsite', url, url)){
+            $('#assetWebsite').parent().show();
         } else {
             $('#assetWebsite').text(o.website).parent().show();
         }
     }
     if(o.pgpsig){
         var url = o.pgpsig;
-        if(isValidUrl(url)){
-            $('#pgpSignature').html('<a href="' + url + '" target="_blank">' + url + '</a>').parent().show();        
+        if(setSafeExternalLink('#pgpSignature', url, url)){
+            $('#pgpSignature').parent().show();
         } else {
             $('#pgpSignature').text(o.pgpsig).parent().show();
         }
@@ -6177,11 +6292,14 @@ function showExtendedInfo(o){
             desc  = o.description,
             el    = $('#assetExtendedDescription');
         if(json.test(desc)||http.test(desc)||https.test(desc)){
-            var arr  = desc.split(';'),
-                html = '<a href="' + getValidUrl(arr[0]) + '" target="_blank">' + arr[0] + '</a>';
+            var arr = desc.split(';'), safe = safeHttpUrl(getValidUrl(arr[0]));
+            el.empty();
+            if(safe)
+                el.append($('<a>').attr({ href: safe, target: '_blank' }).text(arr[0]));
+            else
+                el.text(arr[0]);
             if(arr[1])
-                html += ';' + arr[1];
-            el.html(html);
+                el.append(document.createTextNode(';' + arr[1]));
         } else {
             el.text(desc);
         }
@@ -6201,15 +6319,18 @@ function showExtendedInfo(o){
         var table = $('#contactInfo table tbody');
         table.empty();
         o.contacts.slice(0,10).forEach(function(item){
-            var type = item.type.toLowerCase(),
-                html = '<tr><th>' + item.type + '</th><td>' + item.data + '</td></tr>';
-            if(type=='email')
-                html = '<tr><th>' + item.type + '</th><td><a href="mailto:'+ item.data + '">' + item.data + '</a></td></tr>'
-            if(type=='phone'||type=='fax')
-                html = '<tr><th>' + item.type + '</th><td><a href="tel:'+ item.data + '">' + item.data + '</a></td></tr>'
-            if(type=='url')
-                html = '<tr><th>' + item.type + '</th><td><a href="'+ getValidUrl(item.data) + '" target="_blank">' + item.data + '</a></td></tr>'
-            table.append(html);
+            var type = String(item.type).toLowerCase(), row = $('<tr>'), cell = $('<td>');
+            row.append($('<th>').text(item.type));
+            if(type=='url'){
+                var safe = safeHttpUrl(getValidUrl(item.data));
+                if(safe)
+                    cell.append($('<a>').attr({ href: safe, target: '_blank' }).text(item.data));
+                else
+                    cell.text(item.data);
+            } else {
+                cell.text(item.data);
+            }
+            table.append(row.append(cell));
         });
         $('#contactInfo').show();
     }
@@ -6218,7 +6339,7 @@ function showExtendedInfo(o){
         var table = $('#socialInfo table tbody');
         table.empty();
         o.social.slice(0,10).forEach(function(item){
-            table.append('<tr><th>' + item.type + '</th><td><a href="'+ getValidUrl(item.data) + '" target="_blank">' + item.data + '</a></td></tr>');
+            appendMetadataLinkRow(table, item.type, item.data);
         });
         $('#socialInfo').show();
     }
@@ -6230,11 +6351,8 @@ function showExtendedInfo(o){
         o.images.slice(0,10).forEach(function(item){
             if(item.data.substring(0,4)=='data')
                 return;
-            html = '<tr><th>' + item.type;
-            if(item.size)
-                html += ' (' + item.size + ')';
-            html += '</th><td><a href="'+ getValidUrl(item.data) + '" target="_blank">' + item.data + '</a></td></tr>';
-            table.append(html);
+            appendMetadataLinkRow(table, String(item.type) + (item.size ? ' (' + item.size + ')' : ''), item.data);
+            html = true;
         });
         if(html)
             $('#imagesInfo').show();
@@ -6244,7 +6362,7 @@ function showExtendedInfo(o){
         var table = $('#audioInfo table tbody');
         table.empty();
         o.audio.slice(0,10).forEach(function(item){
-            table.append('<tr><th>' + item.type + '</th><td><a href="'+ getValidUrl(item.data) + '" target="_blank">' + item.data + '</a></td></tr>');
+            appendMetadataLinkRow(table, item.type, item.data);
         });
         $('#audioInfo').show();
     }
@@ -6253,7 +6371,7 @@ function showExtendedInfo(o){
         var table = $('#videoInfo table tbody');
         table.empty();
         o.video.slice(0,10).forEach(function(item){
-            table.append('<tr><th>' + item.type + '</th><td><a href="'+ getValidUrl(item.data) + '" target="_blank">' + item.data + '</a></td></tr>');
+            appendMetadataLinkRow(table, item.type, item.data);
         });
         $('#videoInfo').show();
     }
@@ -6262,7 +6380,7 @@ function showExtendedInfo(o){
         var table = $('#fileInfo table tbody');
         table.empty();
         o.files.slice(0,10).forEach(function(item){
-            table.append('<tr><th>' + item.type + '</th><td><a href="'+ getValidUrl(item.data) + '" target="_blank">' + item.data + '</a></td></tr>');
+            appendMetadataLinkRow(table, item.type, item.data);
         });
         $('#fileInfo').show();
     }
@@ -6270,12 +6388,17 @@ function showExtendedInfo(o){
     if(o.dns.length){
         var table = $('#dnsInfo table tbody');
         table.empty();
-        table.append('<tr><th>Type</th><th>Host</th><th>Value</th></tr>')
+        table.append($('<tr>').append($('<th>').text('Type')).append($('<th>').text('Host')).append($('<th>').text('Value')));
         o.dns.slice(0,10).forEach(function(item){
-            var html = '<tr><td>' + item.type + '</td><td>' + item.host + '</td><td>' + item.value + '</td></tr>';
-            if(item.type.toLowerCase()=='btcdns')
-                html = '<tr><td>' + item.type + '</td><td colspan="2"><a href="'+ getValidUrl(item.value) + '" target="_blank">' + item.value + '</a></td></tr>';
-            table.append(html);
+            var row = $('<tr>').append($('<td>').text(item.type));
+            if(String(item.type).toLowerCase()=='btcdns'){
+                var cell = $('<td>').attr('colspan', 2), safe = safeHttpUrl(getValidUrl(item.value));
+                cell.append(safe ? $('<a>').attr({ href: safe, target: '_blank' }).text(item.value) : document.createTextNode(String(item.value)));
+                row.append(cell);
+            } else {
+                row.append($('<td>').text(item.host)).append($('<td>').text(item.value));
+            }
+            table.append(row);
         });
         $('#dnsInfo').show();
     }
@@ -6297,10 +6420,34 @@ function showExtendedInfo(o){
     }
     // Use older "image" param if we couldn't find icon in the CIP25 images array
     if(!icon && o.image)
-        icon = i.image;
+        icon = o.image;
     // Handle displaying asset icon image
     if(icon)
         setAssetIcon(icon);
+}
+
+function getMediaExtension(value){
+    var path = String(value || '').split(/[?#]/)[0],
+        dot  = path.lastIndexOf('.');
+    return (dot==-1) ? '' : path.substring(dot + 1).toLowerCase();
+}
+
+function isVideoMedia(value){
+    return ['mp4','webm','mov','m4v','ogv'].indexOf(getMediaExtension(value))!=-1;
+}
+
+function getVideoMimeType(value){
+    var type = String(value || '').toLowerCase(),
+        ext  = getMediaExtension(value);
+    if(type=='video/quicktime'||ext=='mov'||ext=='mp4'||ext=='m4v')
+        return 'video/mp4';
+    if(ext=='webm')
+        return 'video/webm';
+    if(ext=='ogv')
+        return 'video/ogg';
+    if(ext=='wmv')
+        return 'video/x-ms-asf';
+    return '';
 }
 
 // Hande displaying any artwork associated with the asset
@@ -6320,7 +6467,7 @@ function showAssetArtwork(o){
         }
         // Force usage of project NFT image if we have one
         if(DW.NFT_DATA)
-            image = DW.EXPLORER_API + '/img/cards/' + DW.NFT_DATA;
+            image = safeHttpUrl(String(DW.EXPLORER_API).replace(/\/+$/, '') + '/img/cards/' + encodeURIComponent(String(DW.NFT_DATA)));
         // Extract audio from audio array
         if(o.audio.length){
             var m4a   = getArrayItemByType(o.audio, 'm4a'),
@@ -6340,6 +6487,11 @@ function showAssetArtwork(o){
             video = (mp4) ? mp4.data : (mov) ? mov.data : (wmv) ? wmv.data : first.data;
             if(!title)
                 title = (mp4) ? mp4.name : (mov) ? mov.name : (wmv) ? wmv.name : first.name;
+        }
+        // Some metadata puts a video URL in an image field.
+        if(image && !video && isVideoMedia(image)){
+            video = image;
+            image = false;
         }
     }
     // Try to decode asset description using one of the CIP25 defined formats
@@ -6363,8 +6515,13 @@ function showAssetArtwork(o){
             // Handle decoding some common characters
             if(title)
                 title = title.replace('&#39;',"'");
-            if(service=='imgur')
-                image = 'https://i.imgur.com/' + code;
+            if(service=='imgur'){
+                var imgurUrl = 'https://i.imgur.com/' + code;
+                if(isVideoMedia(code))
+                    video = imgurUrl;
+                else
+                    image = imgurUrl;
+            }
             if(service=='youtube')
                 video = 'https://www.youtube.com/embed/' + code;
             if(service=='soundcloud')
@@ -6386,7 +6543,7 @@ function showAssetArtwork(o){
             // Handle images
             var images = ['gif','jpg','jpeg','gif','png'],
                 audios = ['m4a','mp3','wav'],
-                videos = ['mp4','mov','wmv'];
+                videos = ['mp4','webm','mov','m4v','ogv','wmv'];
             if(images.indexOf(ext)!=-1)
                 image = url;
             if(audios.indexOf(ext)!=-1)
@@ -6401,79 +6558,58 @@ function showAssetArtwork(o){
         $('#artwork-information').show();
         $('#artwork-title').text(title).parent().show();
     }
-    if(image||audio||video){
+    var pngData = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(String(image)) ? String(image) : '',
+        safeImage = pngData || safeHttpUrl(image),
+        safeVideo = safeHttpUrl(video),
+        safeAudio = safeHttpUrl(audio);
+    if(safeImage||safeAudio||safeVideo){
         $('#additionalInfoNotAvailable').hide();
         $('#digitalArtInfo').show();
-        if(image){
+        if(safeImage){
             $('#artwork-header').show();
+            // Show STAMP: data images in the pixelated 420px stamp frame, as before.
             var load = $('#artwork-loader'),
-                img  = $('#artwork-image');
-            // Hide image and show loading indicator
-            img.hide();  
+                img  = pngData ? $('#artwork-stamp') : $('#artwork-image');
+            img.hide();
             load.show();
-            // Request the remote image via jquery (second request will have image cached already)
-            $.get(image, function(data){
-                // Convert XML object to string
-                if(typeof data=='object')
-                    data = xmlToString(data);
-                var re1 = /^<\?xml /,
-                    re2 = /^<svg /,
-                    re3 = /script/gi,
-                    svg = (re1.test(data)||re2.test(data));
-                // If we detected an SVG with <script> tag... ignore it
-                if(svg && re3.test(data)){
-                    $('#digitalArtInfo').hide();
-                } else {
-                    if(service=='stamp'){
-                        if(svg)
-                            image = 'data:image/svg+xml;base64,' + code;
-                        img = $('#artwork-stamp');
-                        img.off('error'); // Remove any existing error handlers on this image
-                        // If we get error while trying to load image, hide image 
-                        img.on('error', function(e){
-                            $('#additionalInfoNotAvailable').show();
-                            $('#digitalArtInfo').hide();
-                            img.hide();
-                        });
-                    } 
-                    // When image is done loading, show image and hide loading indicator
-                    img.one("load", function(){
-                        load.hide();
-                        img.show();
-                    });
-                    img.attr('src',image); 
-                }
-            });
+            img.off('error').on('error', function(){
+                $('#additionalInfoNotAvailable').show();
+                $('#digitalArtInfo').hide();
+                img.hide();
+                load.hide();
+            }).one('load', function(){
+                load.hide();
+                img.show();
+            }).attr('src', safeImage);
         }
-        if(video){
+        if(safeVideo){
+            var videoUrl = new URL(safeVideo),
+                isYoutube = videoUrl.hostname === 'www.youtube.com' && videoUrl.pathname.indexOf('/embed/') === 0,
+                el = isYoutube ? $('#video-wrapper-youtube') : $('#video-wrapper'),
+                media;
             $('#video-header').show();
-            var el  = $('#video-wrapper'),
-                arr = video.split('.'),
-                ext = arr[arr.length-1].toLowerCase();
-            if(/youtube/.test(video)){
-                el   = $('#video-wrapper-youtube'),
-                html = '<iframe src="' + video + '" frameborder="0" allowfullscreen class="embedded-video"></iframe>';
+            if(isYoutube){
+                media = $('<iframe>').attr({ src: safeVideo, frameborder: '0', allowfullscreen: true }).addClass('embedded-video');
             } else {
-                var type = '';
-                if(ext=='mp4') type = 'video/mp4';
-                if(ext=='wmv') type = 'video/x-ms-asf';
-                if(ext=='mov') type = 'video/quicktime'
-                html = '<video draggable="false" controls playsinline="" autoplay="" loop="" class="img-fluid img-responsive" width="100%" style="max-width:400px"><source type="' + type+ '" src="' + video + '"></video>';
+                var type = getVideoMimeType(videoUrl.pathname);
+                media = $('<video>').attr({ draggable: 'false', controls: true, playsinline: true, autoplay: true, loop: true, width: '100%' }).addClass('img-fluid img-responsive').css('max-width', '400px');
+                media.append($('<source>').attr({ type: type, src: safeVideo }));
             }
-            el.html(html).show()
+            el.empty().append(media).show();
         }
-        if(audio){
+        if(safeAudio){
+            var audioUrl = new URL(safeAudio),
+                isSoundcloud = audioUrl.hostname === 'api.soundcloud.com',
+                el = isSoundcloud ? $('#audio-wrapper-soundcloud') : $('#audio-wrapper'),
+                media;
             $('#audio-header').show();
-            var el = $('#audio-wrapper');
-            if(/soundcloud/.test(audio)){
-                el = $('#audio-wrapper-soundcloud');
-                html = '<iframe src="https://w.soundcloud.com/player/?url=' + audio + '" frameborder="0" allowfullscreen class="soundcloud-audio" style="width:100%;"></iframe>';
+            if(isSoundcloud){
+                media = $('<iframe>').attr({ src: 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(safeAudio), frameborder: '0', allowfullscreen: true }).addClass('soundcloud-audio').css('width', '100%');
             } else {
-                html = '<audio src="' + audio + '" autoplay="true" controls loop preload></audio>';
+                media = $('<audio>').attr({ src: safeAudio, autoplay: true, controls: true, loop: true, preload: true });
             }
-            el.html(html).show();
+            el.empty().append(media).show();
         }
-
     }
     if(o.html){
         $('#custom-content-header').show();
@@ -6487,11 +6623,13 @@ function showAssetArtwork(o){
 
 // Handle loading remote image icon
 function setAssetIcon(image){
-    var url = image;
+    var url = safeHttpUrl(image);
     // var url = relay + image;
     // var url = DW.EXPLORER_API + '/relay?url=' + image;
+    if(!url)
+        return;
     $.get( url, function(data){
-        if(String(data).trim().length)
+        if(/^[A-Za-z0-9+/=]+$/.test(String(data).trim()))
             $('#assetIcon').attr('src', 'data:image/png;base64,' + data);
     });
 }
@@ -6664,35 +6802,43 @@ function updateTransactionSize(additionalSize=0){
         if(o && o.result){
             var network = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet',
                 source  = DW.WALLET_ADDRESS,
-                dest    = (DW.SEND_DESTINATIONS) ? DW.SEND_DESTINATIONS : source;
+                dest    = (DW.SEND_DESTINATIONS) ? DW.SEND_DESTINATIONS : source,
+                info    = getWalletAddressInfo(source);
             // Set flag to disable ADS system for tx fee calculations
             DW.ADS_DISABLE = true;
-            // Sign the tx, so we can get the actual transaction size
-            signTransaction(network, source, dest, o.result, function(signedTx){
+            var finish = function(signedTx){
                 if(!DW.TRANSACTION_SIZE_GUARD.isCurrent(request))
                     return;
-                var txHex = (signedTx) ? signedTx : o.result;
-                    tx    = bitcoinjs.Transaction.fromHex(txHex),
-                    sz    = tx.virtualSize();
-                // Re-Enable the ADS system
-                DW.ADS_DISABLE = false;
-                // If we failed to get unsigned tx, add 200 bytes more to account for signatures
-                if(!signedTx)
-                    sz = sz + 200;
-                // Add any additional tx size to the total size (MPMA Sends, etc)
-                if(additionalSize > 0)
-                    sz = sz + additionalSize;
-                $('#tx-size').val(sz);
-                $('#tx-hex').val(o.result);
-                updateTransactionStatus('clear');
-                updateMinersFee();
-                // Enable submit button and set flag to ignore clicks
-                DW.IGNORE_SUBMIT = false;
-                submit.removeClass("disabled")
-            });
+                try {
+                    var txHex = (signedTx) ? signedTx : o.result,
+                        tx    = bitcoinjs.Transaction.fromHex(txHex),
+                        sz    = tx.virtualSize();
+                    if(!signedTx)
+                        sz = sz + 200;
+                    if(additionalSize > 0)
+                        sz = sz + additionalSize;
+                    $('#tx-size').val(sz);
+                    $('#tx-hex').val(o.result);
+                    updateTransactionStatus('clear');
+                    updateMinersFee();
+                } finally {
+                    DW.ADS_DISABLE = false;
+                    DW.IGNORE_SUBMIT = false;
+                    submit.removeClass("disabled")
+                }
+            };
+            if(info && parseInt(info.type)==3){
+                finish(false);
+                return;
+            }
+            // Sign the tx, so we can get the actual transaction size
+            signTransaction(network, source, dest, o.result, finish);
         } else {
             DW.ADS_DISABLE = false;
-            updateTransactionStatus('clear');
+            var message = (o && o.error && o.error.code=='missing_source_public_key')
+                ? o.error.message
+                : '';
+            updateTransactionStatus(message ? 'error' : 'clear', message);
             // Enable submit button and set flag to ignore clicks
             DW.IGNORE_SUBMIT = false;
             submit.removeClass("disabled")

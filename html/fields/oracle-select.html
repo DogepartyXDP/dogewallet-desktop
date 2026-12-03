@@ -31,7 +31,7 @@ $(document).ready(function(){
     var oracles = getOracleList();
     oracles.forEach(function(oracle){
         var pair = oracle.name.split('-');
-        html += '<option data-content="' + oracle.name + ' -  ' + oracle.description + ' (' + pair[1] +')" value="' + oracle.address + '">' + oracle.address + '</option>';
+        html += '<option data-content="' + escapeHtmlAttribute(oracle.name + ' -  ' + oracle.description + ' (' + pair[1] + ')') + '" value="' + escapeHtmlAttribute(oracle.address) + '">' + escapeHtml(oracle.address) + '</option>';
     });
     html += '<option data-content="Other">other</option>';
     el.html(html);

@@ -398,6 +398,17 @@ function displayServerSettings(){
     });
 }
 
+function parseDogeAmountToSatoshis(value){
+    var text = String(value).trim();
+    if(!/^\d+(?:\.\d{1,8})?$/.test(text))
+        return NaN;
+    var parts = text.split('.'),
+        whole = Number(parts[0]),
+        fraction = Number((parts[1] || '').padEnd(8, '0')),
+        sats = whole * 100000000 + fraction;
+    return Number.isSafeInteger(sats) ? sats : NaN;
+}
+
 $(document).ready(function(){
     var ls = localStorage,
         ss = sessionStorage;
@@ -466,18 +477,16 @@ $(document).ready(function(){
 
     // Handle making sure minimum fee is within sane ranges (250-10,000 satoshis)
     $('#minimum-tx-fee').change(function(){
-        var el   = $(this);
-            val  = el.val();
-        // Convert from 0.00000000 to sats format
-        sats = parseInt(val * 100000000);
+        var el   = $(this),
+            val  = String(el.val()).trim(),
+            sats = parseDogeAmountToSatoshis(val);
         // Throw error if user goes over max 
         var max = 1000000000, // 10.0 DOGE
             min = 1000000;   // 0.01 DOGE
 
-        console.log('sats=',sats);
-        // Force format to 0.00000000
-        el.val(numeral(val).format('0.00000000'));
         var errors = [];
+        if(!Number.isFinite(sats))
+            errors.push('Minimum Fee must be a DOGE amount with up to 8 decimal places!');
         if(sats < min)
             errors.push('Minimum Fee is below minmum of ' + numeral(min * 0.00000001).format('0,0.00') + ' DOGE!');
         if(sats > max)
@@ -490,6 +499,7 @@ $(document).ready(function(){
             $('#minimum-tx-fee').val(fee);
         } else {
             // Update minimum fee and save setting
+            el.val(numeral(sats * 0.00000001).format('0.00000000'));
             DW.MINIMUM_TX_FEE = sats;
             ls.setItem('feeMinimum', sats);
             dialogMessage('<i class="fa fa-lg fa-fw fa-floppy-o"></i> Minimum Fee Saved', 'Your minimum fee information has been successfully saved.');
@@ -554,8 +564,10 @@ $(document).ready(function(){
     // Handle updating the network
     $('#settings-network').change(function(){
         // Make sure wallet is unlocked
-        if(dialogCheckLocked('change wallet networks'))
+        if(dialogCheckLocked('change wallet networks')){
+            $(this).selectpicker('val', String(DW.WALLET_NETWORK));
             return;
+        }
         var net = $(this).val();
         setWalletNetwork(net);
     });
@@ -563,8 +575,10 @@ $(document).ready(function(){
     // Handle Updating the auto-lock function
     $('#wallet-autolock').change(function(){
         // Make sure wallet is unlocked
-        if(dialogCheckLocked('change wallet auto-lock time'))
+        if(dialogCheckLocked('change wallet auto-lock time')){
+            $(this).selectpicker('val', String(DW.WALLET_AUTOLOCK));
             return;
+        }
         var val = $(this).val();
         DW.WALLET_AUTOLOCK = val;
         ls.setItem('walletAutoLock', DW.WALLET_AUTOLOCK);
@@ -581,13 +595,15 @@ $(document).ready(function(){
             ls.removeItem('dustSizeRegular');
         } else {
             // Convert from 0.00000000 to sats format
-            sats = parseInt(val * 100000000);
+            var sats = parseDogeAmountToSatoshis(val);
             // Throw error if user goes over max 
             var max = 100000000, // 10.0 DOGE
                 min = 1000000;   // 0.01 DOGE
-            if(sats>max)
+            if(!Number.isFinite(sats))
+                errors.push('Regular dust value must be a DOGE amount with up to 8 decimal places!');
+            else if(sats>max)
                 errors.push('Maximum dust value is  ' + numeral(max * 0.00000001).format('0,0.00') + ' DOGE!');
-            if(sats<min)
+            else if(sats<min)
                 errors.push('Minimum dust value is  ' + numeral(min * 0.00000001).format('0,0.00') + ' DOGE!');
             // Display any error message
             if(errors.length){
@@ -624,13 +640,15 @@ $(document).ready(function(){
             ls.removeItem('dustSizeMultisig');
         } else {
             // Convert from 0.00000000 to sats format
-            sats = parseInt(val * 100000000);
+            var sats = parseDogeAmountToSatoshis(val);
             // Throw error if user goes over max 
             var max = 100000000, // 10.0 DOGE
                 min = 1000000;   // 0.01 DOGE
-            if(sats>max)
+            if(!Number.isFinite(sats))
+                errors.push('Multisig dust value must be a DOGE amount with up to 8 decimal places!');
+            else if(sats>max)
                 errors.push('Maximum dust value is  ' + numeral(max * 0.00000001).format('0,0.00') + ' DOGE!');
-            if(sats<min)
+            else if(sats<min)
                 errors.push('Minimum dust value is  ' + numeral(min * 0.00000001).format('0,0.00') + ' DOGE!');
             // Display any error message
             if(errors.length){
@@ -688,18 +706,19 @@ $(document).ready(function(){
 
     // Handle saving donation amount on change
     $('#donate-amount').change(function(e){
-        var val  = $(this).val(),
+        var val  = String($(this).val()).trim(),
             usd  = $('#donate-value'),
             doge = getAssetPrice('DOGE',true),
-            errors = [];
-        // Convert from 0.00000000 to sats format
-        sats = parseInt(val * 100000000);
+            errors = [],
+            sats = parseDogeAmountToSatoshis(val);
         // Throw error if user goes over max 
         var max = 10000000000,
             min = 1000000;
-        if(sats>max)
+        if(!Number.isFinite(sats))
+            errors.push('Donation value must be a DOGE amount with up to 8 decimal places!');
+        else if(sats>max)
             errors.push('Maximum donation value is  ' + numeral(max * 0.00000001).format('0,0.00') + ' DOGE!');
-        if(sats<min)
+        else if(sats<min)
             errors.push('Minimum donation value is  ' + numeral(min * 0.00000001).format('0,0.00') + ' DOGE!');
         // Display any error message
         if(errors.length){
@@ -713,7 +732,9 @@ $(document).ready(function(){
                 ls.setItem('donateAmount', sats);
             }
             $(this).val(numeral(val).format('0.00000000'));
-            usd.val(numeral(val * doge .price_usd).format('0.00'));
+            var dogePrice = doge && Number(doge.price_usd),
+                usdValue = Number(val) * dogePrice;
+            usd.val(isFinite(dogePrice) && isFinite(usdValue) ? numeral(usdValue).format('0.00') : '');
         }
     });
 
@@ -748,7 +769,7 @@ $(document).ready(function(){
         var html = '',
             net  = (DW.WALLET_NETWORK==2) ? 'testnet' : 'mainnet';
         DW.DONATE['mainnet'].forEach(function(item){
-            html += '<option data-content="' + item.name + '" value="' + item.address + '">' + item.name + '</option>';
+            html += '<option data-content="' + escapeHtmlAttribute(item.name) + '" value="' + escapeHtmlAttribute(item.address) + '">' + escapeHtml(item.name) + '</option>';
         });
         el.html(html);
         el.selectpicker("refresh");
